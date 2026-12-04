@@ -188,6 +188,53 @@ class SidebarGpuMaterialTest {
     }
 
     @Test @SdkSuppress(minSdkVersion = 31)
+    fun reusedGpuNodesFollowLiveSourceAndDoNotRenderWhileIdle() {
+        val active = mutableStateOf(false)
+        val color = mutableStateOf(Color.Red)
+        var material: SidebarGpuMaterial? = null
+        compose.setContent {
+            val engine = rememberSidebarGpuMaterial(active.value, 12f)
+            SideEffect { material = engine }
+            Box(Modifier.size(200.dp)) {
+                Box(Modifier.fillMaxSize().sidebarGpuSource(engine, active.value).background(color.value))
+                if (active.value) {
+                    Box(Modifier.offset(50.dp,50.dp).size(80.dp).background(Color.Green)
+                        .sidebarGpuBackdrop(engine).testTag("liveBackdrop"))
+                }
+            }
+        }
+        fun sample(): Color {
+            compose.waitForIdle()
+            val pixels = compose.onNodeWithTag("liveBackdrop").captureToImage().toPixelMap()
+            return pixels[pixels.width/2,pixels.height/2]
+        }
+        compose.runOnIdle { assertNull(material); active.value = true }
+        val red = sample()
+        assertTrue("Initial live source is red: $red", red.red > 0.4f && red.red > red.blue)
+        val original = compose.runOnIdle { material!! }
+        val recorded = compose.runOnIdle { original.pyramidRecordCount }
+        assertEquals(1, recorded)
+        compose.runOnIdle { color.value = Color.Blue }
+        val blue = sample()
+        assertTrue("Cached pyramid must reflect changed source: $blue", blue.blue > 0.4f && blue.blue > blue.red)
+        compose.runOnIdle { assertEquals(recorded, original.pyramidRecordCount); active.value = false }
+        compose.waitForIdle()
+        compose.runOnIdle {
+            assertTrue(material === original)
+            color.value = Color.White
+            active.value = true
+        }
+        val white = sample()
+        assertEquals(0.502f + 15f / 255f, white.red, 0.04f)
+        assertEquals(white.red, white.green, 0.04f)
+        assertEquals(white.red, white.blue, 0.04f)
+        compose.runOnIdle {
+            assertTrue(material === original)
+            assertEquals(recorded, original.pyramidRecordCount)
+        }
+    }
+
+    @Test @SdkSuppress(minSdkVersion = 31)
     fun constantGrayHasExpectedMaterialColor() {
         compose.setContent {
             val material = rememberSidebarGpuMaterial(true, 20f)
