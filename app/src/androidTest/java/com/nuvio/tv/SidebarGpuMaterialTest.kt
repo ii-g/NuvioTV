@@ -39,7 +39,8 @@ class SidebarGpuMaterialTest {
         var restored = -1
         focusReturn.captureTarget = {
             val captured = selected
-            { restored = captured; true }
+            val restore: () -> Boolean = { restored = captured; true }
+            restore
         }
         focusReturn.capture()
         selected = 3
