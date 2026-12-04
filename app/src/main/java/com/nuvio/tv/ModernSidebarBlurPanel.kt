@@ -2,6 +2,7 @@ package com.nuvio.tv
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.border
@@ -75,7 +76,7 @@ import kotlinx.coroutines.delay
 private val GlassFocusedColor = Color.White.copy(alpha = 0.90f)
 private val GlassFocusedInk = Color.Black
 private val GlassIdleInk = Color.White.copy(alpha = 0.80f)
-private val GlassSelectedColor = Color.White.copy(alpha = 0.19f)
+private val GlassSelectedColor = Color.White.copy(alpha = 0.10f)
 
 internal data class SidebarProfileChoice(val id: Int, val name: String, val colorHex: String, val avatarUrl: String?)
 
@@ -85,19 +86,14 @@ internal fun Modifier.sidebarGlassSurface(
     shape: RoundedCornerShape,
     referenceScale: Float,
     blurEnabled: Boolean,
-    hazeState: HazeState?,
-    opticalEngine: SidebarGlassEngine
+    hazeState: HazeState?
 ): Modifier {
-    val useOptical = blurEnabled && opticalEngine.frame != null && !opticalEngine.failed
-    val useHaze = blurEnabled && opticalEngine.failed && hazeState != null &&
+    // RenderEffect on supported devices, with no full-scene bitmap readback.
+    val useHaze = blurEnabled && hazeState != null &&
         android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S
-    // GLES has already applied the material color transform. Do not darken it twice.
-    val tint = remember(useOptical, useHaze) {
-        when {
-            useOptical -> Brush.verticalGradient(listOf(Color.Transparent, Color.Transparent))
-            useHaze -> Brush.verticalGradient(listOf(Color(0x70434C52), Color(0x50383E42)))
-            else -> Brush.verticalGradient(listOf(Color(0xFF414B54), Color(0xFF343B42)))
-        }
+    val tint = remember(useHaze) {
+        if (useHaze) Brush.verticalGradient(listOf(Color(0x70434C52), Color(0x50383E42)))
+        else Brush.verticalGradient(listOf(Color(0xFF414B54), Color(0xFF343B42)))
     }
     val rim = remember {
         Brush.verticalGradient(
@@ -108,7 +104,7 @@ internal fun Modifier.sidebarGlassSurface(
         Modifier.hazeEffect(state = hazeState) {
             blurRadius = (90 * referenceScale).dp
             noiseFactor = 0f
-            inputScale = HazeInputScale.Fixed(0.66f)
+            inputScale = HazeInputScale.Fixed(0.33f)
         }
     } else Modifier
     return this
@@ -116,7 +112,6 @@ internal fun Modifier.sidebarGlassSurface(
             ambientColor = Color.Black.copy(alpha = 0.40f), spotColor = Color.Black.copy(alpha = 0.40f))
         .clip(shape)
         .then(backdrop)
-        .then(if (blurEnabled) Modifier.glassOpticalBackdrop(opticalEngine) else Modifier)
         .background(tint, shape)
         .border((referenceScale).dp, rim, shape)
 }
@@ -473,6 +468,15 @@ private fun GlassProfileItem(
 }
 
 /** A second content state of the same glass surface; no new account system. */
+// Reference default text tier: 160 avatar, +20 focus zoom, 16 column gap,
+// 58 row gap, 24 border, 48 radius; active badge 36 with a 16 glyph.
+internal fun sidebarProfileGridWidth(count: Int): Float = 48f + 160f * minOf(count.coerceAtLeast(1), 2) +
+    16f * (minOf(count.coerceAtLeast(1), 2) - 1)
+internal fun sidebarProfileGridHeight(count: Int): Float {
+    val rows = (count.coerceAtLeast(1) + 1) / 2
+    return 24f + 160f * rows + 68f + 58f * (rows - 1)
+}
+
 @Composable
 internal fun SidebarProfilePicker(
     profiles: List<SidebarProfileChoice>,
@@ -483,78 +487,82 @@ internal fun SidebarProfilePicker(
     switching: Boolean,
     focusRequester: FocusRequester,
     onChoose: (Int) -> Unit,
-    onBack: () -> Unit
+    onAddProfile: () -> Unit
 ) {
-    val align = if (LocalLayoutDirection.current == LayoutDirection.Rtl) TextAlign.Right else TextAlign.Left
-    val initialId = profiles.firstOrNull { it.id == activeId }?.id ?: profiles.firstOrNull()?.id
-    val backRequester = remember { FocusRequester() }
-    val profileRequesters = remember(profiles.map { it.id }, initialId, focusRequester) {
-        profiles.associate { it.id to if (it.id == initialId) focusRequester else FocusRequester() }
+    val entries = if (profiles.size < 6) profiles.map { it as SidebarProfileChoice? } + listOf(null) else profiles
+    val requesters = remember(entries.map { it?.id }, focusRequester) {
+        entries.mapIndexed { index, _ -> if (index == 0) focusRequester else FocusRequester() }
     }
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     Column(
-        Modifier.fillMaxSize()
-            .graphicsLayer { alpha = opacity.coerceIn(0f, 1f) }
-            .padding(horizontal = (19 * referenceScale).dp, vertical = (18 * referenceScale).dp),
-        verticalArrangement = Arrangement.spacedBy((10 * referenceScale).dp)
+        Modifier.fillMaxSize().padding(horizontal = (24 * referenceScale).dp, vertical = (24 * referenceScale).dp),
+        verticalArrangement = Arrangement.spacedBy((18 * referenceScale).dp)
     ) {
-        var backFocused by remember { mutableStateOf(false) }
-        Card(
-            onClick = onBack,
-            modifier = Modifier.fillMaxWidth().height((58 * referenceScale).dp)
-                .focusRequester(backRequester)
-                .onFocusChanged { backFocused = it.hasFocus }
-                .focusProperties {
-                    canFocus = enabled
-                    up = FocusRequester.Cancel
-                    down = profiles.firstOrNull()?.let { profileRequesters[it.id] } ?: FocusRequester.Cancel
-                    left = FocusRequester.Cancel
-                    right = FocusRequester.Cancel
-                },
-            colors = CardDefaults.colors(containerColor = Color.Transparent, focusedContainerColor = GlassFocusedColor),
-            scale = CardDefaults.scale(focusedScale = 1f, pressedScale = 1f),
-            shape = CardDefaults.shape(shape = RoundedCornerShape(50))
-        ) {
-            Box(Modifier.fillMaxSize().padding(horizontal = (14 * referenceScale).dp), contentAlignment = Alignment.CenterStart) {
-                // Use the same localized caption as the header.
-                Text(stringResource(R.string.sidebar_switch_profile), color = if (backFocused) GlassFocusedInk else GlassIdleInk,
-                    fontSize = (24 * referenceScale).sp, fontWeight = FontWeight.Medium, maxLines = 1)
-            }
-        }
-        profiles.forEachIndexed { index, profile ->
-            key(profile.id) {
-                var focused by remember { mutableStateOf(false) }
-                val bg = if (focused) GlassFocusedColor else if (profile.id == activeId) GlassSelectedColor else Color.Transparent
-                Card(
-                    onClick = { if (enabled && !switching) onChoose(profile.id) },
-                    modifier = Modifier.fillMaxWidth().height((66 * referenceScale).dp)
-                        .focusRequester(profileRequesters.getValue(profile.id))
-                        .onFocusChanged { focused = it.hasFocus }
-                        .focusProperties {
-                            canFocus = enabled
-                            up = profiles.getOrNull(index - 1)?.let { profileRequesters[it.id] } ?: backRequester
-                            down = profiles.getOrNull(index + 1)?.let { profileRequesters[it.id] } ?: FocusRequester.Cancel
-                            left = FocusRequester.Cancel
-                            right = FocusRequester.Cancel
-                        },
-                    colors = CardDefaults.colors(containerColor = Color.Transparent, focusedContainerColor = Color.Transparent, pressedContainerColor = Color.Transparent),
-                    border = CardDefaults.border(border = androidx.tv.material3.Border.None, focusedBorder = androidx.tv.material3.Border.None),
-                    shape = CardDefaults.shape(shape = RoundedCornerShape(50)),
-                    scale = CardDefaults.scale(focusedScale = 1f, pressedScale = 1f)
-                ) {
-                    Row(
-                        Modifier.fillMaxSize().background(bg, RoundedCornerShape(50))
-                            .padding(horizontal = (8 * referenceScale).dp)
-                            .semantics { selected = profile.id == activeId },
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        ProfileAvatarCircle(name = profile.name, colorHex = profile.colorHex,
-                            size = (46 * referenceScale).dp, avatarImageUrl = profile.avatarUrl, imageCrossfade = false)
-                        Spacer(Modifier.width((12 * referenceScale).dp))
-                        Text(profile.name, color = if (focused) GlassFocusedInk else GlassIdleInk,
-                            modifier = Modifier.weight(1f), textAlign = align,
-                            fontSize = (25 * referenceScale).sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        if (profile.id == activeId) Text("✓", color = if (focused) GlassFocusedInk else GlassIdleInk,
-                            fontSize = (23 * referenceScale).sp)
+        entries.chunked(2).forEachIndexed { row, pair ->
+            Row(horizontalArrangement = Arrangement.spacedBy((16 * referenceScale).dp)) {
+                pair.forEachIndexed { column, profile ->
+                    val index = row * 2 + column
+                    key(profile?.id ?: -1) {
+                        var focused by remember { mutableStateOf(false) }
+                        val zoom by animateFloatAsState(
+                            targetValue = if (focused) 1.125f else 1f,
+                            animationSpec = tween(120), label = "profileAvatarZoom"
+                        )
+                        val previous = if (column == 1) requesters[index - 1] else FocusRequester.Cancel
+                        val next = if (column == 0 && index + 1 < entries.size) requesters[index + 1] else FocusRequester.Cancel
+                        Card(
+                            onClick = {
+                                if (enabled && !switching) {
+                                    if (profile == null) onAddProfile() else onChoose(profile.id)
+                                }
+                            },
+                            modifier = Modifier.width((160 * referenceScale).dp).height((200 * referenceScale).dp)
+                                .focusRequester(requesters[index])
+                                .onFocusChanged { focused = it.hasFocus }
+                                .focusProperties {
+                                    canFocus = enabled
+                                    left = if (rtl) next else previous
+                                    right = if (rtl) previous else next
+                                    up = requesters.getOrNull(index - 2) ?: FocusRequester.Cancel
+                                    down = requesters.getOrNull(index + 2) ?: FocusRequester.Cancel
+                                },
+                            colors = CardDefaults.colors(containerColor = Color.Transparent, focusedContainerColor = Color.Transparent, pressedContainerColor = Color.Transparent),
+                            border = CardDefaults.border(border = androidx.tv.material3.Border.None, focusedBorder = androidx.tv.material3.Border.None),
+                            shape = CardDefaults.shape(shape = RoundedCornerShape(0.dp)),
+                            scale = CardDefaults.scale(focusedScale = 1f, pressedScale = 1f)
+                        ) {
+                            Column(
+                                Modifier.fillMaxSize().graphicsLayer { alpha = opacity.coerceIn(0f, 1f) }
+                                    .semantics { selected = profile?.id == activeId },
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Box(Modifier.size((160 * referenceScale).dp)
+                                    .graphicsLayer { scaleX = zoom; scaleY = zoom },
+                                    contentAlignment = Alignment.Center) {
+                                    if (profile == null) {
+                                        Box(Modifier.fillMaxSize().background(Color.White.copy(alpha = 0.20f), CircleShape),
+                                            contentAlignment = Alignment.Center) {
+                                            Text("+", color = Color.White, fontSize = (54 * referenceScale).sp)
+                                        }
+                                    } else {
+                                        ProfileAvatarCircle(name = profile.name, colorHex = profile.colorHex,
+                                            size = (160 * referenceScale).dp, avatarImageUrl = profile.avatarUrl, imageCrossfade = false)
+                                        if (profile.id == activeId) {
+                                            Box(Modifier.align(Alignment.TopEnd).size((36 * referenceScale).dp)
+                                                .background(Color(0xFF30D158), CircleShape), contentAlignment = Alignment.Center) {
+                                                Text("✓", color = Color.White, fontSize = (16 * referenceScale).sp)
+                                            }
+                                        }
+                                    }
+                                }
+                                Spacer(Modifier.height((10 * referenceScale).dp))
+                                Text(profile?.name ?: stringResource(R.string.profile_add),
+                                    color = if (focused) Color.White else Color.White.copy(alpha = 0.65f),
+                                    fontSize = (23 * referenceScale).sp,
+                                    textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.fillMaxWidth())
+                            }
+                        }
                     }
                 }
             }
