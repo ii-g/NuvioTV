@@ -4,6 +4,8 @@ import android.os.Build
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -73,12 +75,64 @@ class SidebarGpuMaterialTest {
             }
         }
         compose.waitForIdle()
+        // Check that the underlying source is actually drawn in the expected
+        // orientation, separately from the backdrop's coordinate transform.
+        val source = compose.onNodeWithTag("root").captureToImage().toPixelMap()
+        val sourceTop = source[source.width * 3 / 4, source.height / 4]
+        val sourceBottom = source[source.width * 3 / 4, source.height * 3 / 4]
+        assertTrue("Uncovered source must be red above: $sourceTop", sourceTop.red > 0.9f && sourceTop.blue < 0.1f)
+        assertTrue("Uncovered source must be blue below: $sourceBottom", sourceBottom.blue > 0.9f && sourceBottom.red < 0.1f)
         val top = compose.onNodeWithTag("top").captureToImage().toPixelMap()
         val bottom = compose.onNodeWithTag("bottom").captureToImage().toPixelMap()
         val a = top[top.width/2,top.height/2]
         val b = bottom[bottom.width/2,bottom.height/2]
         assertTrue("Top must sample red rather than fallback green: $a",a.red > 0.4f && a.red > a.blue && a.green < 0.2f)
         assertTrue("Bottom must sample blue rather than fallback green: $b",b.blue > 0.4f && b.blue > b.red && b.green < 0.2f)
+    }
+
+    @Test @SdkSuppress(minSdkVersion = 31)
+    fun movingPanelSamplesBothAxesWithoutStaleBackdrop() {
+        val moveRight = mutableStateOf(false)
+        val moveDown = mutableStateOf(false)
+        compose.setContent {
+            val material = rememberSidebarGpuMaterial(true, 12f)
+            SideEffect { assertNotNull(material) }
+            Box(Modifier.size(240.dp, 240.dp)) {
+                Column(Modifier.fillMaxSize().then(material?.sourceModifier() ?: Modifier)) {
+                    Row(Modifier.fillMaxWidth().weight(1f)) {
+                        Box(Modifier.weight(1f).fillMaxSize().background(Color.Red))
+                        Box(Modifier.weight(1f).fillMaxSize().background(Color.Green))
+                    }
+                    Row(Modifier.fillMaxWidth().weight(1f)) {
+                        Box(Modifier.weight(1f).fillMaxSize().background(Color.Blue))
+                        Box(Modifier.weight(1f).fillMaxSize().background(Color.White))
+                    }
+                }
+                Box(Modifier.offset(
+                    if (moveRight.value) 156.dp else 24.dp,
+                    if (moveDown.value) 156.dp else 24.dp
+                ).size(40.dp).background(Color.Magenta)
+                    .sidebarGpuBackdrop(material).testTag("moving"))
+            }
+        }
+        fun sample(): Color {
+            compose.waitForIdle()
+            val pixels = compose.onNodeWithTag("moving").captureToImage().toPixelMap()
+            return pixels[pixels.width / 2, pixels.height / 2]
+        }
+        val red = sample()
+        assertTrue("Top left must be red: $red", red.red > 0.4f && red.red > red.green && red.red > red.blue)
+        compose.runOnIdle { moveRight.value = true }
+        val green = sample()
+        assertTrue("Top right must be green: $green", green.green > 0.4f && green.green > green.red && green.green > green.blue)
+        compose.runOnIdle { moveDown.value = true }
+        val white = sample()
+        assertEquals(0.502f + 15f / 255f, white.red, 0.04f)
+        assertEquals(white.red, white.green, 0.04f)
+        assertEquals(white.red, white.blue, 0.04f)
+        compose.runOnIdle { moveRight.value = false }
+        val blue = sample()
+        assertTrue("Bottom left must be blue: $blue", blue.blue > 0.4f && blue.blue > blue.red && blue.blue > blue.green)
     }
 
     @Test @SdkSuppress(minSdkVersion = 31)
