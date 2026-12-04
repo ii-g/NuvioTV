@@ -94,17 +94,18 @@ class NuvioApplication : Application(), SingletonImageLoader.Factory {
     @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     override fun onCreate() {
         // Before super.onCreate(): Hilt creates injected services there, and the budget is read once.
-        MemoryBudget.init(this)
-        super.onCreate()
+        sidebarTrace("Startup/memoryBudget") { MemoryBudget.init(this) }
+        sidebarTrace("Startup/hiltApplication") { super.onCreate() }
         registerActivityLifecycleCallbacks(com.nuvio.tv.core.usenet.UsenetAppLifecycle())
-        SentryInitializer.start(this, sentrySettingsDataStore)
-        PluginRuntimeHooks.onApplicationCreate(this)
-        androidTvChannelSyncService.start()
-        serverUserStateProjection.start()
+        sidebarTrace("Startup/sentry") { SentryInitializer.start(this, sentrySettingsDataStore) }
+        sidebarTrace("Startup/applicationPluginHooks") { PluginRuntimeHooks.onApplicationCreate(this) }
+        sidebarTrace("Startup/channelSync") { androidTvChannelSyncService.start() }
+        sidebarTrace("Startup/serverProjection") { serverUserStateProjection.start() }
         // Load locale synchronously so it's available before Activity.attachBaseContext.
         // SharedPreferences reads are fast (cached in memory after first access).
-        val tag = getSharedPreferences("app_locale", Context.MODE_PRIVATE)
-            .getString("locale_tag", null)
+        val tag = sidebarTrace("Startup/localeRead") {
+            getSharedPreferences("app_locale", Context.MODE_PRIVATE).getString("locale_tag", null)
+        }
         LocaleCache.localeTag = tag ?: ""
     }
 
