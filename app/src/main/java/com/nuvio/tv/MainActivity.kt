@@ -1920,6 +1920,8 @@ private fun LegacySidebarButton(
 }
 }
 
+private enum class GlassMenuState { Expanded, Pill, Hidden, HiddenAfterExpanded }
+
 @Composable
 private fun ModernSidebarScaffold(
     longPressBackHeld: MutableState<Boolean>,
@@ -2019,7 +2021,7 @@ private fun ModernSidebarScaffold(
             sidebarCollapsePending = false
             return@LaunchedEffect
         }
-        delay(95L)
+        // The reference starts its closing spring immediately.
         isSidebarExpanded = false
         sidebarCollapsePending = false
     }
@@ -2032,57 +2034,49 @@ private fun ModernSidebarScaffold(
         sidebarCollapsePending = true
     }
 
-    val sidebarVisible = showSidebar && (isSidebarExpanded || !sidebarCollapsed)
     val sidebarHazeState = remember { HazeState() }
-    // Panel is always laid out at full expanded width; open/close is
-    // purely a graphicsLayer transform (scale + alpha) so Compose never
-    // re-layouts and haze doesn't re-render blur every frame.
-    val sidebarWidth = if (sidebarVisible) openSidebarWidth else collapsedSidebarWidth
-    val animationDuration = if (sidebarVisible) 400 else 300
-    val animationEasing = if (sidebarVisible) FastOutSlowInEasing else FastOutLinearInEasing
-
-    val sidebarSlideX = NuvioTheme.spacing.none
-    val sidebarSurfaceAlpha by animateFloatAsState(
-        targetValue = if (isSidebarExpanded) 1f else 0f,
-        animationSpec = tween(durationMillis = if (isSidebarExpanded) 280 else 200, easing = animationEasing),
-        label = "sidebarSurfaceAlpha"
-    )
     val shouldApplySidebarHaze = showSidebar && modernSidebarBlurEnabled &&
         android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S
-    val sidebarTransition = updateTransition(
-        targetState = isSidebarExpanded,
-        label = "sidebarTransition"
-    )
-    // Labels and icons are always at full size — the panel is rendered
-    // complete and the open/close animation is purely graphicsLayer.
-    val sidebarLabelAlpha = 1f
-    val sidebarExpandProgress by sidebarTransition.animateFloat(
-        transitionSpec = {
-            spring(dampingRatio = 0.919f, stiffness = 185f, visibilityThreshold = 0.001f)
-        },
-        label = "sidebarExpandProgress"
-    ) { expanded ->
-        if (expanded) 1f else 0f
+    val canShowCompactPill = !sidebarCollapsed && selectedDrawerRoute != Screen.Search.route
+    val target = when {
+        isSidebarExpanded && showSidebar -> GlassMenuState.Expanded
+        showSidebar && canShowCompactPill && !isFloatingPillHidden -> GlassMenuState.Pill
+        showSidebar && !canShowCompactPill -> GlassMenuState.HiddenAfterExpanded
+        else -> GlassMenuState.Hidden
     }
-
-    // derivedStateOf prevents per-frame recomposition — only triggers when the boolean crosses the threshold
+    // Four independent channels have the same physical spring; no products of
+    // progress values. Compose preserves velocity when the target reverses.
+    val transition = updateTransition(targetState = target, label = "referenceGlassMorph")
+    val sidebarExpandProgress by transition.animateFloat(
+        transitionSpec = { spring(dampingRatio = 0.919f, stiffness = 185f, visibilityThreshold = 0.001f) },
+        label = "expand"
+    ) { if (it == GlassMenuState.Expanded) 1f else 0f }
+    val pillOpacity by transition.animateFloat(
+        transitionSpec = { spring(dampingRatio = 0.919f, stiffness = 185f, visibilityThreshold = 0.001f) },
+        label = "pillOpacity"
+    ) { if (it == GlassMenuState.Pill) 1f else 0f }
+    val backgroundOpacity by transition.animateFloat(
+        transitionSpec = { spring(dampingRatio = 0.919f, stiffness = 185f, visibilityThreshold = 0.001f) },
+        label = "background"
+    ) { if (it == GlassMenuState.Pill || it == GlassMenuState.Expanded) 1f else 0f }
+    val pillScaleProgress by transition.animateFloat(
+        transitionSpec = { spring(dampingRatio = 0.919f, stiffness = 185f, visibilityThreshold = 0.001f) },
+        label = "pillScale"
+    ) { if (it == GlassMenuState.Hidden) 0f else 1f }
+    // The compact title has an additional independent ease-out envelope.
+    // This is separate from the spring opacity of the entire compact content.
+    val compactFade by animateFloatAsState(
+        targetValue = if (target == GlassMenuState.Pill) 1f else 0f,
+        animationSpec = tween(if (target == GlassMenuState.Pill) 300 else 170,
+            easing = LinearOutSlowInEasing),
+        label = "compactContentFade"
+    )
     val sidebarBlocksContentKeys by remember { derivedStateOf { sidebarExpandProgress > 0.2f } }
     val sidebarShowExpandedPanel by remember { derivedStateOf { sidebarExpandProgress > 0.01f } }
-    val sidebarShowCollapsedPill by remember { derivedStateOf { sidebarExpandProgress < 0.98f } }
-    val canShowCompactPill = !sidebarCollapsed && selectedDrawerRoute != Screen.Search.route
-    val compactVisibility by animateFloatAsState(
-        targetValue = if (canShowCompactPill && !isFloatingPillHidden) 1f else 0f,
-        animationSpec = spring(dampingRatio = 0.919f, stiffness = 185f, visibilityThreshold = 0.001f),
-        label = "compactVisibility"
-    )
-    val useOpticalGlass = modernSidebarBlurEnabled && showSidebar &&
-        (isSidebarExpanded || sidebarShowExpandedPanel || compactVisibility > 0.01f)
+    val showGlass = showSidebar && (isSidebarExpanded || backgroundOpacity > 0.001f ||
+        sidebarExpandProgress > 0.001f || pillOpacity > 0.001f || target == GlassMenuState.Pill)
+    val useOpticalGlass = modernSidebarBlurEnabled && showGlass
     val opticalGlassEngine = rememberSidebarGlassEngine(useOpticalGlass)
-
-    val sidebarIconScale = 1f
-    val sidebarBloomScale = 1f
-    val sidebarDeflateOffsetX = NuvioTheme.spacing.none
-    val sidebarDeflateOffsetY = NuvioTheme.spacing.none
 
     LaunchedEffect(isSidebarExpanded, sidebarCollapsePending, pendingContentFocusTransfer, showSidebar) {
         if (!showSidebar || !pendingContentFocusTransfer || isSidebarExpanded || sidebarCollapsePending) {
@@ -2218,9 +2212,11 @@ private fun ModernSidebarScaffold(
             }
         }
 
-        if (showSidebar && (sidebarVisible || sidebarShowExpandedPanel)) {
+        if (showGlass) {
             val progress = sidebarExpandProgress.coerceIn(0f, 1f)
-            val pillVisibility = compactVisibility.coerceIn(0f, 1f)
+            val compactOpacity = pillOpacity.coerceIn(0f, 1f)
+            val materialOpacity = backgroundOpacity.coerceIn(0f, 1f)
+            val visualScale = 0.8f + 0.2f * pillScaleProgress.coerceIn(0f, 1f)
             val textMeasurer = rememberTextMeasurer()
             val density = LocalDensity.current
             val labelPx = textMeasurer.measure(
@@ -2234,24 +2230,34 @@ private fun ModernSidebarScaffold(
             val expandedHeight = (136f + 66f * drawerItems.size +
                 10f * (drawerItems.size - 1).coerceAtLeast(0) + 19f).coerceAtMost(1010f)
             val inset = ((59f - 24f * progress) * glassUnit).dp
-            val fromWidth = 250f + (compactWidth - 250f) * pillVisibility
+            val fromWidth = if (compactOpacity <= 0.001f) 250f else compactWidth
             val glassWidth = ((fromWidth + (358f - fromWidth) * progress) * glassUnit).dp
             val glassHeight = ((60f + (expandedHeight - 60f) * progress) * glassUnit).dp
             val glassShape = RoundedCornerShape(((30f + 22f * progress) * glassUnit).dp)
-            val surfaceOpacity = progress + (1f - progress) * pillVisibility
-            val pillOpacity = (1f - progress) * pillVisibility
+            val listOffset = 35f - (59f - 24f * progress)
+            val pillOffset = 59f - (59f - 24f * progress)
 
-            // Reference: one background with independently animated compact and list content.
-            if (surfaceOpacity > 0.001f || isSidebarExpanded) {
+            // Material alpha is independent of the content alpha. Scale the material
+            // around its own center; keep list and title in reference coordinates.
+            run {
                 Box(
                     modifier = Modifier.align(Alignment.TopStart)
                         .padding(start = inset, top = inset)
-                        .graphicsLayer { alpha = surfaceOpacity.coerceIn(0f, 1f) }
+                        .width(glassWidth).height(glassHeight)
                 ) {
                     Box(
-                        modifier = Modifier.width(glassWidth).height(glassHeight)
+                        modifier = Modifier.fillMaxSize()
+                            .graphicsLayer {
+                                alpha = materialOpacity
+                                scaleX = visualScale
+                                scaleY = visualScale
+                                transformOrigin = TransformOrigin.Center
+                            }
                             .sidebarGlassSurface(glassShape, glassUnit, modernSidebarBlurEnabled,
                                 sidebarHazeState, opticalGlassEngine)
+                    )
+                    Box(
+                        modifier = Modifier.fillMaxSize().clip(glassShape)
                     .selectableGroup()
                     .onFocusChanged { sidebarHasFocus = it.hasFocus }
                     .onPreviewKeyEvent { keyEvent ->
@@ -2310,6 +2316,7 @@ private fun ModernSidebarScaffold(
                         keepSidebarFocusDuringCollapse = keepSidebarFocusDuringCollapse,
                         sidebarExpandProgress = sidebarExpandProgress,
                         listScale = (glassWidth.value / (358f * glassUnit)).coerceIn(0.1f, 1f),
+                        listOffset = listOffset,
                         referenceScale = glassUnit,
                         drawerItemFocusRequesters = drawerItemFocusRequesters,
                         onDrawerItemFocused = { focusedDrawerIndex = it },
@@ -2332,13 +2339,18 @@ private fun ModernSidebarScaffold(
                         showProfileSelector = showProfileSelector,
                         onSwitchProfile = onSwitchProfile
                     )
-                    if (pillOpacity > 0.001f) {
+                    if (compactOpacity > 0.001f) {
                         SidebarCompactContent(
                             item = selectedDrawerItem,
                             referenceScale = glassUnit,
-                            opacity = pillOpacity,
-                            scale = 0.8f + 0.2f * pillVisibility,
-                            modifier = Modifier.align(Alignment.TopStart).width((compactWidth * glassUnit).dp),
+                            opacity = compactOpacity,
+                            contentFade = compactFade,
+                            scale = visualScale,
+                            pivotX = if (isRtl) 1f else 0f,
+                            pivotY = (glassHeight.value / (60f * glassUnit) * 0.5f).coerceAtLeast(0f),
+                            modifier = Modifier.align(Alignment.TopStart)
+                                .offset(x = (pillOffset * glassUnit).dp, y = (pillOffset * glassUnit).dp)
+                                .width((compactWidth * glassUnit).dp),
                             onExpand = {
                                 isSidebarExpanded = true
                                 sidebarCollapsePending = false
