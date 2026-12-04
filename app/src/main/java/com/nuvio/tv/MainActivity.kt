@@ -80,6 +80,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRestorer
+import androidx.compose.foundation.focusGroup
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -240,19 +242,6 @@ import kotlinx.coroutines.launch
 val LocalSidebarExpanded = compositionLocalOf { false }
 val LocalRootContentInset = compositionLocalOf { 0.dp }
 val LocalContentFocusRequester = compositionLocalOf { FocusRequester.Default }
-
-internal val LocalSidebarFocusReturn = compositionLocalOf<SidebarFocusReturn?> { null }
-
-internal class SidebarFocusReturn {
-    var captureTarget: (() -> (() -> Boolean)?)? = null
-    private var saved: (() -> Boolean)? = null
-    fun capture() { saved = captureTarget?.invoke() }
-    fun restore(): Boolean {
-        val target = saved
-        saved = null
-        return runCatching { target?.invoke() == true }.getOrDefault(false)
-    }
-}
 
 internal class SidebarCloseKeyGuard {
     private var keyCode = -1
@@ -2112,7 +2101,7 @@ private fun ModernSidebarScaffold(
     val focusManager = LocalFocusManager.current
     val isRtl = isRtlLayout()
     val contentFocusRequester = remember { FocusRequester() }
-    val focusReturn = remember(currentRoute) { SidebarFocusReturn() }
+    val contentFocusGroup = remember { FocusRequester() }
     val closeKeyGuard = remember { SidebarCloseKeyGuard() }
     val drawerItemFocusRequesters = rememberDrawerItemFocusRequesters(drawerItems)
     val profilePillLabel = stringResource(R.string.sidebar_switch_profile)
@@ -2133,7 +2122,6 @@ private fun ModernSidebarScaffold(
     val keepSidebarFocusDuringCollapse = isSidebarExpanded || sidebarCollapsePending || pendingContentFocusTransfer
     fun openSidebar() {
         if (pendingContentFocusTransfer || sidebarCollapsePending || isSidebarExpanded) return
-        focusReturn.capture()
         isSidebarExpanded = true
         pendingSidebarFocusRequest = true
     }
@@ -2326,9 +2314,10 @@ private fun ModernSidebarScaffold(
             return@LaunchedEffect
         }
         withFrameNanos { }
-        if (!focusReturn.restore()) {
-            runCatching { contentFocusRequester.requestFocus() }
-        }
+        // The content group survives the overlay; Compose restores its previously
+        // focused descendant. Do this while the old menu focus target still exists.
+        val restored = runCatching { contentFocusGroup.restoreFocusedChild() }.getOrDefault(false)
+        if (!restored) runCatching { contentFocusGroup.requestFocus() }
         pendingContentFocusTransfer = false
     }
 
@@ -2377,6 +2366,9 @@ private fun ModernSidebarScaffold(
             modifier = Modifier
                 .fillMaxSize()
                 .then(contentBackdropModifier)
+                .focusRequester(contentFocusGroup)
+                .focusRestorer()
+                .focusGroup()
                 .onPreviewKeyEvent { keyEvent ->
                     // Long-press Back on a root route directly opens the sidebar,
                     // bypassing the "scroll row to start" BackHandler in home content.
@@ -2442,8 +2434,7 @@ private fun ModernSidebarScaffold(
         ) {
             CompositionLocalProvider(
                 LocalSidebarExpanded provides (isSidebarExpanded || showProfilePicker || pendingContentFocusTransfer),
-                LocalContentFocusRequester provides contentFocusRequester,
-                LocalSidebarFocusReturn provides focusReturn
+                LocalContentFocusRequester provides contentFocusRequester
             ) {
                 NuvioNavHost(
                     navController = navController,
@@ -2456,12 +2447,12 @@ private fun ModernSidebarScaffold(
         // Read per-frame animation values in a separate restart scope so the
         // NavHost and its input/focus subtree do not recompose at spring speed.
         SidebarVisualScope {
-        val showGlass = showSidebar && (isSidebarExpanded || backgroundOpacity > 0.001f ||
+        val showGlass = showSidebar && (pendingContentFocusTransfer || isSidebarExpanded || backgroundOpacity > 0.001f ||
             sidebarExpandProgress > 0.001f || pillOpacity > 0.001f || target == GlassMenuState.Pill)
         // Idle pill is a small static sibling of the content. Do not allocate
         // shadow/render layers or compose a focusable full menu when idle.
         val idleCompact = showSidebar && target == GlassMenuState.Pill &&
-            !transition.isRunning && transition.currentState == target && !showProfilePicker && !pickerAnimating
+            !transition.isRunning && transition.currentState == target && !showProfilePicker && !pickerAnimating && !pendingContentFocusTransfer
         if (idleCompact) {
             val shape = RoundedCornerShape((30 * glassUnit).dp)
             Box(
@@ -2521,6 +2512,7 @@ private fun ModernSidebarScaffold(
                         modifier = Modifier.fillMaxSize().clip(glassShape)
                     .selectableGroup()
                     .onFocusChanged { sidebarHasFocus = it.hasFocus }
+                    .focusGroup()
                     .onPreviewKeyEvent { keyEvent ->
                         if (!isSidebarExpanded || keyEvent.type != KeyEventType.KeyDown) {
                             return@onPreviewKeyEvent false
@@ -2531,9 +2523,9 @@ private fun ModernSidebarScaffold(
                                 if (focusedDrawerIndex == sidebarTopBoundaryIndex) {
                                     true
                                 } else {
-                                    // Move focus within the sidebar; consume unconditionally
-                                    // so focus never escapes into the content behind.
-                                    focusManager.moveFocus(FocusDirection.Up)
+                                    val previous = focusedDrawerIndex - 1
+                                    drawerItems.getOrNull(previous)?.route?.let { drawerItemFocusRequesters[it]?.requestFocus() }
+                                        ?: if (previous < 0 && hasSidebarProfileItem) focusManager.moveFocus(FocusDirection.Up) else false
                                     true
                                 }
                             }
@@ -2551,7 +2543,7 @@ private fun ModernSidebarScaffold(
                                     }
                                     true
                                 } else {
-                                    focusManager.moveFocus(FocusDirection.Down)
+                                    drawerItems.getOrNull(focusedDrawerIndex + 1)?.route?.let { drawerItemFocusRequesters[it]?.requestFocus() }
                                     true
                                 }
                             }
@@ -2572,7 +2564,7 @@ private fun ModernSidebarScaffold(
                         }
                     }
                     ) {
-                    if (isSidebarExpanded || progress > 0.005f) {
+                    if (isSidebarExpanded || progress > 0.005f || (pendingContentFocusTransfer && !showProfilePicker)) {
                     Box(Modifier.fillMaxSize()) {
                     ModernSidebarBlurPanel(
                         drawerItems = drawerItems,
@@ -2593,9 +2585,9 @@ private fun ModernSidebarScaffold(
                                 targetRoute = targetRoute
                             )
                             pendingSidebarFocusRequest = false
+                            pendingContentFocusTransfer = currentRoute == targetRoute
                             isSidebarExpanded = false
                             sidebarCollapsePending = false
-                            pendingContentFocusTransfer = currentRoute == targetRoute
                         },
                         activeProfileName = activeProfileName,
                         activeProfileColorHex = activeProfileColorHex,
