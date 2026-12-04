@@ -208,7 +208,10 @@ internal fun Modifier.sidebarGpuBackdrop(engine: SidebarGpuMaterial?): Modifier 
 internal object SidebarGpuEffects {
     fun blur(size: IntSize): RenderEffect {
         val native = if (Build.VERSION.SDK_INT >= 33) {
-            runCatching { Api33.blur(size) }.getOrElse { platformBlur() }
+            runCatching { referenceBlur(size) }.getOrElse {
+                android.util.Log.w("NuvioSidebarGPU", "Custom blur unsupported; using Android blur", it)
+                platformBlur()
+            }
         } else platformBlur()
         return native.asComposeRenderEffect()
     }
@@ -218,13 +221,22 @@ internal object SidebarGpuEffects {
 
     fun material(): RenderEffect {
         val native = if (Build.VERSION.SDK_INT >= 33) {
-            runCatching { Api33.material() }.getOrElse { platformMaterial() }
+            runCatching { referenceMaterial() }.getOrElse {
+                android.util.Log.w("NuvioSidebarGPU", "Custom material unsupported; using color matrix", it)
+                platformMaterial()
+            }
         } else platformMaterial()
         return native.asComposeRenderEffect()
     }
 
     private fun platformMaterial(): NativeEffect =
         NativeEffect.createColorFilterEffect(ColorMatrixColorFilter(SidebarMaterialMath.colorMatrix()))
+
+    @RequiresApi(33)
+    internal fun referenceBlur(size: IntSize): NativeEffect = Api33.blur(size)
+
+    @RequiresApi(33)
+    internal fun referenceMaterial(): NativeEffect = Api33.material()
 
     @RequiresApi(33)
     private object Api33 {
@@ -235,15 +247,15 @@ internal object SidebarGpuEffects {
             val taps = (-4..4).joinToString("\n") { i ->
                 val x = if (horizontal) i else 0
                 val y = if (horizontal) 0 else i
-                "sum += src.eval(clamp(p + float2(${x}.0, ${y}.0), float2(0.5), bounds - float2(0.5))) * ${weights[i + 4]};"
+                "sum += float4(src.eval(clamp(p + float2(${x}.0, ${y}.0), float2(0.5), bounds - float2(0.5)))) * ${weights[i + 4]};"
             }
             val shader = RuntimeShader("""
                 uniform shader src;
                 uniform float2 bounds;
                 half4 main(float2 p) {
-                    half4 sum = half4(0.0);
+                    float4 sum = float4(0.0);
                     $taps
-                    return sum;
+                    return half4(sum);
                 }
             """.trimIndent())
             shader.setFloatUniform("bounds", size.width.toFloat(), size.height.toFloat())
