@@ -6,7 +6,7 @@ on:
     branches: [dev]
   workflow_dispatch:
   push:
-    branches: [apple-tv-gl-engine]
+    branches: [apple-tv-gl-material-v3]
     paths:
       - '.github/workflows/pr-full-debug-build.yml'
       - 'app/src/main/java/com/nuvio/tv/MainActivity.kt'
@@ -83,17 +83,36 @@ jobs:
           python3 native/usenet/scripts/check_prebuilts.py
 
       - name: Test updater and Usenet and build fullDebug APK
-        run: ./gradlew :app:testFullDebugUnitTest --tests 'com.nuvio.tv.updater.*' --tests '*Usenet*' --tests '*Newznab*' --tests '*NntpProvider*' --tests '*UnplayableReleases*' --tests '*StreamFallbackSession*' --tests '*StreamAutoPlaySelector*' --tests '*StreamRepositoryPluginIsolation*' --tests '*PlayerPlayPauseTest' --tests '*PlayerStartupPlaybackPolicyTest' :app:assembleFullDebug --stacktrace
+        run: ./gradlew :app:testFullDebugUnitTest --tests 'com.nuvio.tv.updater.*' --tests '*Usenet*' --tests '*Newznab*' --tests '*NntpProvider*' --tests '*UnplayableReleases*' --tests '*StreamFallbackSession*' --tests '*StreamAutoPlaySelector*' --tests '*StreamRepositoryPluginIsolation*' --tests '*PlayerPlayPauseTest' --tests '*PlayerStartupPlaybackPolicyTest' :app:assembleFullDebug :app:assembleFullDebugAndroidTest --stacktrace
 
       - name: Stage identifiable glass OpenGL APK
         run: |
           mkdir -p "$RUNNER_TEMP/glass-preview"
-          cp app/build/outputs/apk/full/debug/app-full-universal-debug.apk "$RUNNER_TEMP/glass-preview/nuvio-glass-gl-engine-debug.apk"
+          cp app/build/outputs/apk/full/debug/app-full-universal-debug.apk "$RUNNER_TEMP/glass-preview/nuvio-glass-material-v3-debug.apk"
 
       - name: Upload fullDebug APK
         uses: actions/upload-artifact@v7
         with:
-          path: ${{ runner.temp }}/glass-preview/nuvio-glass-gl-engine-debug.apk
+          path: ${{ runner.temp }}/glass-preview/nuvio-glass-material-v3-debug.apk
           archive: false
           if-no-files-found: error
           retention-days: 7
+
+      - name: Enable KVM for Android 8 emulator
+        if: github.ref == 'refs/heads/apple-tv-gl-material-v3'
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Run GLES material instrumentation on Android 8
+        if: github.ref == 'refs/heads/apple-tv-gl-material-v3'
+        timeout-minutes: 25
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 26
+          target: google_apis
+          arch: x86
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+          disable-animations: true
+          script: ./gradlew :app:connectedFullDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.nuvio.tv.SidebarGlRendererTest --stacktrace
