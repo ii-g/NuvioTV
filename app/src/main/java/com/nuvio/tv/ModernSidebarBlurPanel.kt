@@ -67,17 +67,20 @@ private val GlassFocusedColor = Color(0xFFF7F7FA)
 private val GlassFocusedInk = Color(0xFF3F4650)
 private val GlassIdleInk = Color(0xF0FFFFFF)
 
-// Shared material for both menu states. Haze is the backdrop backend;
-// this is not an independent OpenGL renderer or a refraction shader.
+// Shared material: experimental GLES optical backdrop, with Haze/solid fallback.
 @Composable
 internal fun Modifier.sidebarGlassSurface(
     shape: RoundedCornerShape,
     referenceScale: Float,
     blurEnabled: Boolean,
     hazeState: HazeState?,
+    opticalEngine: SidebarGlassEngine,
     compact: Boolean = false
 ): Modifier {
-    val useBlur = blurEnabled && hazeState != null
+    val useOptical = blurEnabled && opticalEngine.frame(compact) != null && !opticalEngine.failed
+    val useHaze = blurEnabled && !useOptical && hazeState != null &&
+        android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S
+    val useBlur = useOptical || useHaze
     val tint = remember(useBlur) {
         if (useBlur) Brush.verticalGradient(
             listOf(Color(0x70434C52), Color(0x50383E42), Color(0x5046433E))
@@ -90,7 +93,7 @@ internal fun Modifier.sidebarGlassSurface(
             listOf(Color.White.copy(alpha = 0.15f), Color.White.copy(alpha = 0.07f), Color.White.copy(alpha = 0.12f))
         )
     }
-    val backdrop = if (blurEnabled && hazeState != null) {
+    val backdrop = if (useHaze && hazeState != null) {
         Modifier.hazeEffect(state = hazeState) {
             blurRadius = (56 * referenceScale).dp
             noiseFactor = if (compact) 0f else 0.012f
@@ -102,6 +105,7 @@ internal fun Modifier.sidebarGlassSurface(
             ambientColor = Color.Black.copy(alpha = 0.40f), spotColor = Color.Black.copy(alpha = 0.40f))
         .clip(shape)
         .then(backdrop)
+        .then(if (blurEnabled) Modifier.glassOpticalBackdrop(opticalEngine, compact) else Modifier)
         .background(tint, shape)
         .border((referenceScale).dp, rim, shape)
 }
@@ -116,6 +120,7 @@ internal fun ModernSidebarBlurPanel(
     sidebarExpandProgress: Float,
     blurEnabled: Boolean,
     sidebarHazeState: HazeState,
+    opticalEngine: SidebarGlassEngine,
     panelShape: RoundedCornerShape,
     referenceScale: Float,
     drawerItemFocusRequesters: Map<String, FocusRequester>,
@@ -135,7 +140,7 @@ internal fun ModernSidebarBlurPanel(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .sidebarGlassSurface(panelShape, referenceScale, useBlur, sidebarHazeState)
+            .sidebarGlassSurface(panelShape, referenceScale, useBlur, sidebarHazeState, opticalEngine)
             .padding(start = (15 * referenceScale).dp, end = (15 * referenceScale).dp, top = (20 * referenceScale).dp, bottom = (12 * referenceScale).dp)
     ) {
         Row(
