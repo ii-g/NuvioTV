@@ -17,7 +17,8 @@ internal class SidebarGlRenderer : AutoCloseable {
     private val textures = IntArray(4)
     private val framebuffer = IntArray(1)
     private var blurProgram = 0
-    private var lensProgram = 0
+    private var materialProgram = 0
+    private var reduceProgram = 0
     private var width = 0
     private var height = 0
     private val vertices = ByteBuffer.allocateDirect(16 * 4).order(ByteOrder.nativeOrder())
@@ -47,7 +48,8 @@ internal class SidebarGlRenderer : AutoCloseable {
             check(surface != EGL14.EGL_NO_SURFACE)
             check(EGL14.eglMakeCurrent(display, surface, surface, context))
             blurProgram = program(BLUR)
-            lensProgram = program(LENS)
+            materialProgram = program(MATERIAL)
+            reduceProgram = program(REDUCE)
             glGenTextures(textures.size, textures, 0)
             glGenFramebuffers(1, framebuffer, 0)
             glDisable(GL_BLEND)
@@ -59,52 +61,57 @@ internal class SidebarGlRenderer : AutoCloseable {
         }
     }
 
-    /** Upload a downsampled frame and blur it separably, once for both menu surfaces. */
+    /** Progressive low-pass pyramid, then a normalized nine-tap Gaussian at the coarse level. */
     fun prepare(bitmap: Bitmap) {
-        if (width != bitmap.width || height != bitmap.height) {
-            width = bitmap.width
-            height = bitmap.height
-            for (i in textures.indices) {
-                bindTexture(textures[i])
-                if (i != 0) glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, width, height,
-                    0, GL_RGBA, GL_UNSIGNED_BYTE, null)
-            }
-        }
+        width = bitmap.width
+        height = bitmap.height
         glActiveTexture(GL_TEXTURE0)
         bindTexture(textures[0])
         GLUtils.texImage2D(GL_TEXTURE_2D, 0, bitmap, 0)
-        // Begin with adjacent texels so wide taps never create duplicate text silhouettes.
-        // Increasing the radius only after the previous pass has removed high frequencies
-        // approximates a continuous, broad Gaussian with inexpensive five-tap shaders.
-        val scale = width / 640f
+        // Reference material uses a coarse level near 1/32 of a 1920x1080 viewport.
+        // Capture has already been reduced to at most 640 pixels by the Compose bridge.
+        val targetW = (width * (60f / 640f)).roundToInt().coerceAtLeast(1)
+        val targetH = (height * (60f / 640f)).roundToInt().coerceAtLeast(1)
+        var inW = width
+        var inH = height
         var input = textures[0]
-        for (radius in floatArrayOf(1f, 2f, 4f, 8f)) {
-            val step = (radius * scale).coerceAtLeast(1f)
-            blur(input, textures[1], step / width, 0f)
-            blur(textures[1], textures[2], 0f, step / height)
-            input = textures[2]
+        var next = textures[1]
+        while (inW > targetW || inH > targetH) {
+            val outW = maxOf(targetW, (inW + 1) / 2)
+            val outH = maxOf(targetH, (inH + 1) / 2)
+            allocate(next, outW, outH)
+            target(next, outW, outH)
+            use(reduceProgram)
+            textureUniform(reduceProgram, "uImage", 0, input)
+            glUniform2f(glGetUniformLocation(reduceProgram, "uStep"), 0.5f / inW, 0.5f / inH)
+            draw(reduceProgram)
+            input = next
+            next = if (next == textures[1]) textures[2] else textures[1]
+            inW = outW
+            inH = outH
         }
-        check(glGetError() == GL_NO_ERROR) { "GL backdrop pass failed" }
+        allocate(next, inW, inH)
+        blur(input, next, inW, inH, 1f / inW, 0f)
+        // No input/output aliasing on any pass. The final coarse texture is always slot 0.
+        allocate(textures[0], inW, inH)
+        blur(next, textures[0], inW, inH, 0f, 1f / inH)
+        check(glGetError() == GL_NO_ERROR) { "GL backdrop pyramid failed" }
     }
 
-    /** Region is in top-left normalized source coordinates. Read back only the glass region. */
+    /** Region is in top-left normalized source coordinates; material is sampled from the pyramid. */
     fun render(x: Float, y: Float, w: Float, h: Float, compact: Boolean): Bitmap {
         val outW = (w * width).roundToInt().coerceIn(1, width)
         val outH = (h * height).roundToInt().coerceIn(1, height)
+        allocate(textures[3], outW, outH)
         target(textures[3], outW, outH)
-        use(lensProgram)
-        textureUniform(lensProgram, "uBlur", 0, textures[2])
-        glUniform4f(glGetUniformLocation(lensProgram, "uRect"), x, y, w, h)
-        glUniform2f(glGetUniformLocation(lensProgram, "uSize"), outW.toFloat(), outH.toFloat())
-        glUniform2f(glGetUniformLocation(lensProgram, "uFrame"), width.toFloat(), height.toFloat())
-        val radius = if (compact) outH / 2f else width * (52f / 1920f)
-        glUniform1f(glGetUniformLocation(lensProgram, "uRadius"), radius.coerceAtLeast(1f))
-        draw(lensProgram)
+        use(materialProgram)
+        textureUniform(materialProgram, "uBlur", 0, textures[0])
+        glUniform4f(glGetUniformLocation(materialProgram, "uRect"), x, y, w, h)
+        draw(materialProgram)
         val buffer = ByteBuffer.allocateDirect(outW * outH * 4)
         glReadPixels(0, 0, outW, outH, GL_RGBA, GL_UNSIGNED_BYTE, buffer)
-        check(glGetError() == GL_NO_ERROR) { "GL lens pass failed" }
+        check(glGetError() == GL_NO_ERROR) { "GL material pass failed" }
         buffer.rewind()
-        // Texture row zero is the source bitmap's top row throughout the offscreen passes.
         val pixels = IntArray(outW * outH) {
             val r = buffer.get().toInt() and 255
             val g = buffer.get().toInt() and 255
@@ -115,8 +122,14 @@ internal class SidebarGlRenderer : AutoCloseable {
         return Bitmap.createBitmap(pixels, outW, outH, Bitmap.Config.ARGB_8888)
     }
 
-    private fun blur(input: Int, output: Int, dx: Float, dy: Float) {
-        target(output, width, height)
+    private fun allocate(texture: Int, w: Int, h: Int) {
+        glActiveTexture(GL_TEXTURE0)
+        bindTexture(texture)
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, null)
+    }
+
+    private fun blur(input: Int, output: Int, w: Int, h: Int, dx: Float, dy: Float) {
+        target(output, w, h)
         use(blurProgram)
         textureUniform(blurProgram, "uImage", 0, input)
         glUniform2f(glGetUniformLocation(blurProgram, "uStep"), dx, dy)
@@ -202,7 +215,8 @@ internal class SidebarGlRenderer : AutoCloseable {
         if (context != EGL14.EGL_NO_CONTEXT && surface != EGL14.EGL_NO_SURFACE &&
             EGL14.eglMakeCurrent(display, surface, surface, context)) {
             if (blurProgram != 0) glDeleteProgram(blurProgram)
-            if (lensProgram != 0) glDeleteProgram(lensProgram)
+            if (materialProgram != 0) glDeleteProgram(materialProgram)
+            if (reduceProgram != 0) glDeleteProgram(reduceProgram)
             glDeleteTextures(textures.size, textures, 0)
             glDeleteFramebuffers(1, framebuffer, 0)
         }
@@ -221,47 +235,52 @@ internal class SidebarGlRenderer : AutoCloseable {
             varying mediump vec2 vUv;
             void main() { vUv = aUv; gl_Position = vec4(aPos, 0.0, 1.0); }
         """
+        const val REDUCE = """
+            precision mediump float;
+            uniform sampler2D uImage;
+            uniform vec2 uStep;
+            varying mediump vec2 vUv;
+            void main() {
+                vec3 c = texture2D(uImage, vUv + vec2(-uStep.x,-uStep.y)).rgb;
+                c += texture2D(uImage, vUv + vec2(uStep.x,-uStep.y)).rgb;
+                c += texture2D(uImage, vUv + vec2(-uStep.x,uStep.y)).rgb;
+                c += texture2D(uImage, vUv + vec2(uStep.x,uStep.y)).rgb;
+                gl_FragColor = vec4(c * 0.25, 1.0);
+            }
+        """
+        // Independent normalized Gaussian, sigma sqrt(6), bilinear paired taps.
         const val BLUR = """
             precision mediump float;
             uniform sampler2D uImage;
             uniform vec2 uStep;
             varying mediump vec2 vUv;
             void main() {
-                vec4 c = texture2D(uImage, vUv) * 0.227027;
-                c += (texture2D(uImage, vUv + uStep * 1.384615) +
-                      texture2D(uImage, vUv - uStep * 1.384615)) * 0.316216;
-                c += (texture2D(uImage, vUv + uStep * 3.230769) +
-                      texture2D(uImage, vUv - uStep * 3.230769)) * 0.070270;
-                gl_FragColor = vec4(c.rgb, 1.0);
+                vec3 c = texture2D(uImage, vUv).rgb * 0.174062;
+                c += (texture2D(uImage, vUv + uStep * 1.4378235).rgb +
+                      texture2D(uImage, vUv - uStep * 1.4378235).rgb) * 0.284866;
+                c += (texture2D(uImage, vUv + uStep * 3.358166).rgb +
+                      texture2D(uImage, vUv - uStep * 3.358166).rgb) * 0.128103;
+                gl_FragColor = vec4(c, 1.0);
             }
         """
-        const val LENS = """
+        // Matrix constructor is column-major. All three rows have neutral gain 0.502.
+        // Reference-derived constants; material composition is independently implemented.
+        const val MATERIAL = """
             precision mediump float;
             uniform sampler2D uBlur;
             uniform vec4 uRect;
-            uniform vec2 uSize;
-            uniform vec2 uFrame;
-            uniform float uRadius;
             varying mediump vec2 vUv;
-            float sd(vec2 p) {
-                vec2 b = max(uSize * 0.5 - vec2(uRadius), vec2(0.0));
-                vec2 q = abs(p) - b;
-                return length(max(q, vec2(0.0))) + min(max(q.x,q.y),0.0) - uRadius;
-            }
             void main() {
-                vec2 p = (vUv - 0.5) * uSize;
-                float d = sd(p);
-                vec2 n = vec2(sd(p + vec2(1.0,0.0)) - sd(p - vec2(1.0,0.0)),
-                              sd(p + vec2(0.0,1.0)) - sd(p - vec2(0.0,1.0)));
-                n /= max(length(n), 0.001);
-                float bevel = 1.0 - smoothstep(0.0, max(2.0,uRadius * 0.65), -d);
-                vec2 uv = uRect.xy + vUv * uRect.zw;
-                vec2 bent = clamp(uv - n * bevel * bevel * (uRadius * 0.20) / uFrame,
-                                  vec2(0.0), vec2(1.0));
-                // Refract the frosted image only. Never mix readable raw content back in.
-                vec3 col = texture2D(uBlur, bent).rgb;
-                float glint = pow(bevel, 4.0) * (0.012 + 0.025 * max(0.0, dot(n, vec2(-0.6,-0.8))));
-                gl_FragColor = vec4(clamp(col + glint, 0.0, 1.0), 1.0);
+                vec3 c = texture2D(uBlur, uRect.xy + vUv * uRect.zw).rgb;
+                mat3 colorMatrix = mat3(0.634,-0.066,-0.066,
+                                       -0.120,0.580,-0.120,
+                                       -0.012,-0.012,0.688);
+                vec3 dark = colorMatrix * c + vec3(0.05882353);
+                // Stable low-amplitude ordered dithering, no procedural grain or refraction.
+                float x = mod(gl_FragCoord.x, 2.0);
+                float y = mod(gl_FragCoord.y, 2.0);
+                float d = (mod(2.0*x + 3.0*y, 4.0) - 1.5) / 1020.0;
+                gl_FragColor = vec4(clamp(dark + vec3(d), 0.0, 1.0), 1.0);
             }
         """
     }
