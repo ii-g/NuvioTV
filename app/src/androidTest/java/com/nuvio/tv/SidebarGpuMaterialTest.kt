@@ -1,6 +1,13 @@
 package com.nuvio.tv
 
 import android.os.Build
+import androidx.compose.ui.test.assertIsNotFocused
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.focus.focusRestorer
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -33,20 +40,40 @@ import org.junit.runner.RunWith
 class SidebarGpuMaterialTest {
     @get:Rule val compose = createComposeRule()
 
-    @Test fun sidebarRestoresCapturedPosterInsteadOfNewSelection() {
-        val focusReturn = SidebarFocusReturn()
-        var selected = 1
-        var restored = -1
-        focusReturn.captureTarget = {
-            val captured = selected
-            val restore: () -> Boolean = { restored = captured; true }
-            restore
+    @Test fun contentFocusGroupRestoresActualFocusedChildBeforeMenuRemoval() {
+        val content = FocusRequester()
+        val first = FocusRequester()
+        val third = FocusRequester()
+        val menu = FocusRequester()
+        val menuVisible = mutableStateOf(true)
+        compose.setContent {
+            Column {
+                Row(Modifier.focusRequester(content).focusRestorer().focusGroup()) {
+                    Box(Modifier.size(40.dp).focusRequester(first).focusable().testTag("first"))
+                    Box(Modifier.size(40.dp).focusable().testTag("second"))
+                    Box(Modifier.size(40.dp).focusRequester(third).focusable().testTag("third"))
+                }
+                if (menuVisible.value) {
+                    Box(Modifier.size(40.dp).focusRequester(menu).focusable().testTag("menu"))
+                }
+            }
         }
-        focusReturn.capture()
-        selected = 3
-        assertTrue(focusReturn.restore())
-        assertEquals(1, restored)
-        assertTrue(!focusReturn.restore())
+        for ((requester, tag) in listOf(first to "first", third to "third")) {
+            compose.runOnIdle {
+                menuVisible.value = true
+            }
+            compose.waitForIdle()
+            compose.runOnIdle { assertTrue(requester.requestFocus()) }
+            compose.onNodeWithTag(tag).assertIsFocused()
+            compose.runOnIdle { assertTrue(menu.requestFocus()) }
+            compose.onNodeWithTag("menu").assertIsFocused()
+            compose.onNodeWithTag(tag).assertIsNotFocused()
+            compose.runOnIdle {
+                assertTrue(content.restoreFocusedChild() || content.requestFocus())
+                menuVisible.value = false
+            }
+            compose.onNodeWithTag(tag).assertIsFocused()
+        }
     }
 
     @Test fun closingKeyDoesNotLeakRepeatOrReleaseToContent() {
