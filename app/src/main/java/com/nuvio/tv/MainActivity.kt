@@ -2049,28 +2049,50 @@ private fun ModernSidebarScaffold(
     }
     // Four independent channels have the same physical spring; no products of
     // progress values. Compose preserves velocity when the target reverses.
+    val textMeasurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    val compactWidth = remember(textMeasurer, density, selectedDrawerItem.label, glassUnit) {
+        val labelPx = textMeasurer.measure(
+            text = AnnotatedString(selectedDrawerItem.label),
+            style = TextStyle(fontSize = (29 * glassUnit).sp, fontWeight = FontWeight.Bold),
+            maxLines = 1,
+            softWrap = false
+        ).size.width
+        val labelUnits = with(density) { labelPx.toDp().value } / glassUnit.coerceAtLeast(0.01f)
+        (89f + labelUnits).coerceIn(89f, 358f)
+    }
     val transition = updateTransition(targetState = target, label = "referenceGlassMorph")
+    val animatedWidth by transition.animateFloat(
+        transitionSpec = { spring(dampingRatio = 0.95f, stiffness = if (targetState == GlassMenuState.Expanded) 740f else 1000f, visibilityThreshold = 0.5f) },
+        label = "glassWidth"
+    ) {
+        when (it) {
+            GlassMenuState.Expanded -> 358f
+            GlassMenuState.Pill, GlassMenuState.Hidden -> compactWidth
+            GlassMenuState.HiddenAfterExpanded -> 250f
+        }
+    }
     val sidebarExpandProgress by transition.animateFloat(
-        transitionSpec = { spring(dampingRatio = 0.919f, stiffness = 185f, visibilityThreshold = 0.001f) },
+        transitionSpec = { spring(dampingRatio = 0.95f, stiffness = if (targetState == GlassMenuState.Expanded) 740f else 1000f, visibilityThreshold = 0.005f) },
         label = "expand"
     ) { if (it == GlassMenuState.Expanded) 1f else 0f }
     val pillOpacity by transition.animateFloat(
-        transitionSpec = { spring(dampingRatio = 0.919f, stiffness = 185f, visibilityThreshold = 0.001f) },
+        transitionSpec = { spring(dampingRatio = 0.95f, stiffness = if (targetState == GlassMenuState.Expanded) 740f else 1000f, visibilityThreshold = 0.005f) },
         label = "pillOpacity"
     ) { if (it == GlassMenuState.Pill) 1f else 0f }
     val backgroundOpacity by transition.animateFloat(
-        transitionSpec = { spring(dampingRatio = 0.919f, stiffness = 185f, visibilityThreshold = 0.001f) },
+        transitionSpec = { spring(dampingRatio = 0.95f, stiffness = if (targetState == GlassMenuState.Expanded) 740f else 1000f, visibilityThreshold = 0.005f) },
         label = "background"
     ) { if (it == GlassMenuState.Pill || it == GlassMenuState.Expanded) 1f else 0f }
     val pillScaleProgress by transition.animateFloat(
-        transitionSpec = { spring(dampingRatio = 0.919f, stiffness = 185f, visibilityThreshold = 0.001f) },
+        transitionSpec = { spring(dampingRatio = 0.95f, stiffness = if (targetState == GlassMenuState.Expanded) 740f else 1000f, visibilityThreshold = 0.005f) },
         label = "pillScale"
     ) { if (it == GlassMenuState.Hidden) 0f else 1f }
     // The compact title has an additional independent ease-out envelope.
     // This is separate from the spring opacity of the entire compact content.
     val compactFade by animateFloatAsState(
         targetValue = if (target == GlassMenuState.Pill) 1f else 0f,
-        animationSpec = tween(if (target == GlassMenuState.Pill) 300 else 170,
+        animationSpec = tween(if (target == GlassMenuState.Pill) 140 else 90,
             easing = LinearOutSlowInEasing),
         label = "compactContentFade"
     )
@@ -2078,7 +2100,7 @@ private fun ModernSidebarScaffold(
     val showGlass = showSidebar && (isSidebarExpanded || backgroundOpacity > 0.001f ||
         sidebarExpandProgress > 0.001f || pillOpacity > 0.001f || target == GlassMenuState.Pill)
     val useOpticalGlass = modernSidebarBlurEnabled && showGlass
-    val opticalGlassEngine = rememberSidebarGlassEngine(useOpticalGlass)
+    val opticalGlassEngine = rememberSidebarGlassEngine(useOpticalGlass, pauseCapture = transition.isRunning)
 
     LaunchedEffect(isSidebarExpanded, sidebarCollapsePending, pendingContentFocusTransfer, showSidebar) {
         if (!showSidebar || !pendingContentFocusTransfer || isSidebarExpanded || sidebarCollapsePending) {
@@ -2219,21 +2241,10 @@ private fun ModernSidebarScaffold(
             val compactOpacity = pillOpacity.coerceIn(0f, 1f)
             val materialOpacity = backgroundOpacity.coerceIn(0f, 1f)
             val visualScale = 0.8f + 0.2f * pillScaleProgress.coerceIn(0f, 1f)
-            val textMeasurer = rememberTextMeasurer()
-            val density = LocalDensity.current
-            val labelPx = textMeasurer.measure(
-                text = AnnotatedString(selectedDrawerItem.label),
-                style = TextStyle(fontSize = (29 * glassUnit).sp, fontWeight = FontWeight.Bold),
-                maxLines = 1,
-                softWrap = false
-            ).size.width
-            val labelUnits = with(density) { labelPx.toDp().value } / glassUnit.coerceAtLeast(0.01f)
-            val compactWidth = (89f + labelUnits).coerceIn(89f, 358f)
             val expandedHeight = (136f + 66f * drawerItems.size +
                 10f * (drawerItems.size - 1).coerceAtLeast(0) + 19f).coerceAtMost(1010f)
             val inset = ((59f - 24f * progress) * glassUnit).dp
-            val fromWidth = if (compactOpacity == 0f) 250f else compactWidth
-            val glassWidth = ((fromWidth + (358f - fromWidth) * progress) * glassUnit).dp
+            val glassWidth = (animatedWidth.coerceIn(60f, 358f) * glassUnit).dp
             val glassHeight = ((60f + (expandedHeight - 60f) * progress) * glassUnit).dp
             val glassShape = RoundedCornerShape(((30f + 22f * progress) * glassUnit).dp)
             val listOffset = 35f - (59f - 24f * progress)
