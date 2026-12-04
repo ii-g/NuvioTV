@@ -67,6 +67,45 @@ private val GlassFocusedColor = Color(0xFFF7F7FA)
 private val GlassFocusedInk = Color(0xFF3F4650)
 private val GlassIdleInk = Color(0xF0FFFFFF)
 
+// Shared material for both menu states. Haze is the backdrop backend;
+// this is not an independent OpenGL renderer or a refraction shader.
+@Composable
+internal fun Modifier.sidebarGlassSurface(
+    shape: RoundedCornerShape,
+    referenceScale: Float,
+    blurEnabled: Boolean,
+    hazeState: HazeState?,
+    compact: Boolean = false
+): Modifier {
+    val useBlur = blurEnabled && hazeState != null
+    val tint = remember(useBlur) {
+        if (useBlur) Brush.verticalGradient(
+            listOf(Color(0x70434C52), Color(0x50383E42), Color(0x5046433E))
+        ) else Brush.verticalGradient(
+            listOf(Color(0xFF414B54), Color(0xFF343B42))
+        )
+    }
+    val rim = remember {
+        Brush.verticalGradient(
+            listOf(Color.White.copy(alpha = 0.15f), Color.White.copy(alpha = 0.07f), Color.White.copy(alpha = 0.12f))
+        )
+    }
+    val backdrop = if (blurEnabled && hazeState != null) {
+        Modifier.hazeEffect(state = hazeState) {
+            blurRadius = (56 * referenceScale).dp
+            noiseFactor = if (compact) 0f else 0.012f
+            inputScale = HazeInputScale.Fixed(0.66f)
+        }
+    } else Modifier
+    return this
+        .shadow(((if (compact) 16 else 32) * referenceScale).dp, shape, clip = false,
+            ambientColor = Color.Black.copy(alpha = 0.40f), spotColor = Color.Black.copy(alpha = 0.40f))
+        .clip(shape)
+        .then(backdrop)
+        .background(tint, shape)
+        .border((referenceScale).dp, rim, shape)
+}
+
 @Composable
 internal fun ModernSidebarBlurPanel(
     drawerItems: List<DrawerItem>,
@@ -89,28 +128,6 @@ internal fun ModernSidebarBlurPanel(
     onSwitchProfile: () -> Unit
 ) {
     val useBlur = blurEnabled && sidebarExpandProgress > 0.01f
-    val blurModifier = if (useBlur) {
-        Modifier.hazeEffect(state = sidebarHazeState) {
-            blurRadius = (56 * referenceScale).dp
-            noiseFactor = 0.012f
-            inputScale = HazeInputScale.Fixed(0.66f)
-        }
-    } else Modifier
-
-    // Keep the glass translucent so actual poster colors bleed through.
-    // Older devices and the disabled-blur preference use a readable solid fallback.
-    val glassTint = remember(useBlur) {
-        if (useBlur) Brush.verticalGradient(
-            listOf(Color(0x70434C52), Color(0x50383E42), Color(0x5046433E))
-        ) else Brush.verticalGradient(
-            listOf(Color(0xFF414B54), Color(0xFF343B42))
-        )
-    }
-    val glassRim = remember {
-        Brush.verticalGradient(
-            listOf(Color.White.copy(alpha = 0.15f), Color.White.copy(alpha = 0.07f), Color.White.copy(alpha = 0.12f))
-        )
-    }
     var focusedRoute by remember { mutableStateOf<String?>(null) }
     var profileFocused by remember { mutableStateOf(false) }
     val focusEnabled = keepSidebarFocusDuringCollapse
@@ -118,11 +135,7 @@ internal fun ModernSidebarBlurPanel(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .shadow((32 * referenceScale).dp, panelShape, clip = false, ambientColor = Color.Black.copy(alpha = 0.40f), spotColor = Color.Black.copy(alpha = 0.40f))
-            .clip(panelShape)
-            .then(blurModifier)
-            .background(glassTint, panelShape)
-            .border((1 * referenceScale).dp, glassRim, panelShape)
+            .sidebarGlassSurface(panelShape, referenceScale, useBlur, sidebarHazeState)
             .padding(start = (15 * referenceScale).dp, end = (15 * referenceScale).dp, top = (20 * referenceScale).dp, bottom = (12 * referenceScale).dp)
     ) {
         Row(
