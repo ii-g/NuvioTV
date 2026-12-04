@@ -37,6 +37,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -123,6 +124,7 @@ internal fun ModernSidebarBlurPanel(
     keepSidebarFocusDuringCollapse: Boolean,
     sidebarExpandProgress: Float,
     listScale: Float,
+    listOffset: Float,
     referenceScale: Float,
     drawerItemFocusRequesters: Map<String, FocusRequester>,
     onDrawerItemFocused: (Int) -> Unit,
@@ -138,13 +140,14 @@ internal fun ModernSidebarBlurPanel(
     val focusEnabled = keepSidebarFocusDuringCollapse
     val p = sidebarExpandProgress.coerceIn(0f, 1f)
     val reveal = p
+    val avatarScale = 1.5f - 0.5f * p
 
     Box(Modifier.fillMaxSize()) {
         Row(
             modifier = Modifier
                 .wrapContentSize(Alignment.TopStart, unbounded = true)
-                .offset(x = (29 * referenceScale).dp, y = (20 * referenceScale).dp)
-                .width((300 * referenceScale).dp)
+                .offset(x = ((29f + listOffset) * referenceScale).dp, y = ((20f + listOffset) * referenceScale).dp)
+                .width(((358f * listScale - listOffset - 58f).coerceAtLeast(1f) * referenceScale).dp)
                 .height((50 * referenceScale).dp)
                 .graphicsLayer { alpha = reveal },
             verticalAlignment = Alignment.CenterVertically
@@ -155,6 +158,7 @@ internal fun ModernSidebarBlurPanel(
                     profileColorHex = activeProfileColorHex,
                     profileAvatarImageUrl = activeProfileAvatarImageUrl,
                     referenceScale = referenceScale,
+                    avatarScale = avatarScale,
                     focusEnabled = focusEnabled,
                     onFocusChanged = {
                         profileFocused = it
@@ -165,7 +169,7 @@ internal fun ModernSidebarBlurPanel(
                 )
             } else if (activeProfileName.isNotEmpty()) {
                 Row(modifier = Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-                    ProfileAvatarCircle(name = activeProfileName, colorHex = activeProfileColorHex, size = (50 * referenceScale).dp, avatarImageUrl = activeProfileAvatarImageUrl, imageCrossfade = false)
+                    ProfileAvatarCircle(name = activeProfileName, colorHex = activeProfileColorHex, size = (50 * referenceScale).dp, avatarImageUrl = activeProfileAvatarImageUrl, imageCrossfade = false, modifier = Modifier.graphicsLayer { scaleX = avatarScale; scaleY = avatarScale })
                     Spacer(Modifier.width((12 * referenceScale).dp))
                     Text(text = activeProfileName, color = Color.White.copy(alpha = 0.5f), fontSize = (25 * referenceScale).sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                 }
@@ -183,7 +187,7 @@ internal fun ModernSidebarBlurPanel(
         }
         drawerItems.forEachIndexed { index, item ->
             key(item.route) {
-                val rowY = 82f + (54f + index * 76f) * listScale
+                val rowY = listOffset + 82f + (54f + index * 76f) * listScale
                 val highlighted = focusedRoute == item.route ||
                     (focusedRoute == null && !profileFocused && selectedDrawerRoute == item.route)
                 GlassNavigationItem(
@@ -206,7 +210,7 @@ internal fun ModernSidebarBlurPanel(
                     modifier = Modifier
                         .align(Alignment.TopStart)
                         .wrapContentSize(Alignment.TopStart, unbounded = true)
-                        .offset(x = ((if (highlighted) 11f else 19f) * referenceScale * listScale).dp, y = (rowY * referenceScale).dp)
+                        .offset(x = ((listOffset + 20f + ((if (highlighted) 11f else 19f) - 20f) * listScale) * referenceScale).dp, y = (rowY * referenceScale).dp)
                         .width(((if (highlighted) 336f else 320f) * referenceScale * listScale).dp)
                         .graphicsLayer { alpha = reveal }
                         .focusRequester(drawerItemFocusRequesters.getValue(item.route))
@@ -222,7 +226,10 @@ internal fun SidebarCompactContent(
     item: DrawerItem,
     referenceScale: Float,
     opacity: Float,
+    contentFade: Float,
     scale: Float,
+    pivotX: Float,
+    pivotY: Float,
     modifier: Modifier = Modifier,
     onExpand: () -> Unit
 ) {
@@ -233,6 +240,7 @@ internal fun SidebarCompactContent(
                 alpha = opacity.coerceIn(0f, 1f)
                 scaleX = scale
                 scaleY = scale
+                transformOrigin = TransformOrigin(pivotX, pivotY)
             }
             .focusProperties { canFocus = false }
             .clickable(enabled = opacity > 0.95f, onClick = onExpand)
@@ -241,7 +249,7 @@ internal fun SidebarCompactContent(
     ) {
         Box(
             modifier = Modifier.size((50 * referenceScale).dp)
-                .background(Color.White.copy(alpha = 0.20f), CircleShape),
+                .background(Color.White.copy(alpha = 0.20f * contentFade.coerceIn(0f, 1f)), CircleShape),
             contentAlignment = Alignment.Center
         ) {
             if (item.icon != null) {
@@ -261,7 +269,7 @@ internal fun SidebarCompactContent(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f).graphicsLayer {
-                alpha = ((opacity - 0.70f) / 0.30f).coerceIn(0f, 1f)
+                alpha = ((contentFade - 0.70f) / 0.30f).coerceIn(0f, 1f)
             }
         )
     }
@@ -363,6 +371,7 @@ private fun GlassProfileItem(
     profileColorHex: String,
     profileAvatarImageUrl: String?,
     referenceScale: Float,
+    avatarScale: Float,
     focusEnabled: Boolean,
     onFocusChanged: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
@@ -403,7 +412,8 @@ private fun GlassProfileItem(
                 colorHex = profileColorHex,
                 size = (50 * referenceScale).dp,
                 avatarImageUrl = profileAvatarImageUrl,
-                imageCrossfade = false
+                imageCrossfade = false,
+                modifier = Modifier.graphicsLayer { scaleX = avatarScale; scaleY = avatarScale }
             )
             Spacer(Modifier.width((8 * referenceScale).dp))
             Text(
