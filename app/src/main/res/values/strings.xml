@@ -3622,4 +3622,5 @@
         <item quantity="one">%d clip</item>
         <item quantity="other">%d clips</item>
     </plurals>
+    <string name="sidebar_switch_profile">Switch Profile</string>
 </resources>
