@@ -241,6 +241,35 @@ val LocalSidebarExpanded = compositionLocalOf { false }
 val LocalRootContentInset = compositionLocalOf { 0.dp }
 val LocalContentFocusRequester = compositionLocalOf { FocusRequester.Default }
 
+internal val LocalSidebarFocusReturn = compositionLocalOf<SidebarFocusReturn?> { null }
+
+internal class SidebarFocusReturn {
+    var captureTarget: (() -> (() -> Boolean)?)? = null
+    private var saved: (() -> Boolean)? = null
+    fun capture() { saved = captureTarget?.invoke() }
+    fun restore(): Boolean {
+        val target = saved
+        saved = null
+        return runCatching { target?.invoke() == true }.getOrDefault(false)
+    }
+}
+
+internal class SidebarCloseKeyGuard {
+    private var keyCode = -1
+    private var downTime = -1L
+    fun arm(event: KeyEvent) { keyCode = event.keyCode; downTime = event.downTime }
+    fun consume(event: KeyEvent): Boolean {
+        if (event.keyCode != keyCode) return false
+        if (event.downTime != downTime) {
+            keyCode = -1
+            return false
+        }
+        if (event.action == KeyEvent.ACTION_UP) keyCode = -1
+        return true
+    }
+}
+
+
 data class SplashBackground(
     val profileColorHex: String? = null,
     val backgroundUrl: String? = null,
@@ -2083,6 +2112,8 @@ private fun ModernSidebarScaffold(
     val focusManager = LocalFocusManager.current
     val isRtl = isRtlLayout()
     val contentFocusRequester = remember { FocusRequester() }
+    val focusReturn = remember(currentRoute) { SidebarFocusReturn() }
+    val closeKeyGuard = remember { SidebarCloseKeyGuard() }
     val drawerItemFocusRequesters = rememberDrawerItemFocusRequesters(drawerItems)
     val profilePillLabel = stringResource(R.string.sidebar_switch_profile)
     val profilePillItem = remember(profilePillLabel) { DrawerItem("profilePicker", profilePillLabel, icon = Icons.Default.Person) }
@@ -2099,8 +2130,13 @@ private fun ModernSidebarScaffold(
     var isFloatingPillHidden by remember { mutableStateOf(false) }
     var sidebarActivityTick by remember { mutableIntStateOf(0) }
     val keepFloatingPillExpanded = false
-    val keepSidebarFocusDuringCollapse =
-        isSidebarExpanded || sidebarCollapsePending || pendingContentFocusTransfer
+    val keepSidebarFocusDuringCollapse = isSidebarExpanded || sidebarCollapsePending || pendingContentFocusTransfer
+    fun openSidebar() {
+        if (pendingContentFocusTransfer || sidebarCollapsePending || isSidebarExpanded) return
+        focusReturn.capture()
+        isSidebarExpanded = true
+        pendingSidebarFocusRequest = true
+    }
     val hasSidebarProfileItem = showProfileSelector && activeProfileName.isNotEmpty()
     val sidebarTopBoundaryIndex = if (hasSidebarProfileItem) drawerItems.size else 0
 
@@ -2136,10 +2172,8 @@ private fun ModernSidebarScaffold(
         }
     }
 
-    BackHandler(enabled = !profilePinVisible && !showProfilePicker && currentRoute in rootRoutes && !isSidebarExpanded && !sidebarCollapsePending) {
-        isSidebarExpanded = true
-        sidebarCollapsePending = false
-        pendingSidebarFocusRequest = true
+    BackHandler(enabled = !profilePinVisible && !showProfilePicker && currentRoute in rootRoutes && !isSidebarExpanded && !sidebarCollapsePending && !pendingContentFocusTransfer) {
+        openSidebar()
     }
 
     BackHandler(enabled = !profilePinVisible && currentRoute in rootRoutes && isSidebarExpanded && !sidebarCollapsePending && !showProfilePicker) {
@@ -2285,12 +2319,15 @@ private fun ModernSidebarScaffold(
         diagnostics.mark("phase=$diagnosticPhase gpuRequested=$gpuMaterialActive backend=${gpuMaterial != null}")
     }
 
-    LaunchedEffect(isSidebarExpanded, sidebarCollapsePending, pendingContentFocusTransfer, showSidebar) {
-        if (!showSidebar || !pendingContentFocusTransfer || isSidebarExpanded || sidebarCollapsePending) {
+    val closingAnimationRunning = transition.isRunning || transition.currentState == GlassMenuState.Expanded || profilePickerProgress > 0.005f
+    LaunchedEffect(isSidebarExpanded, sidebarCollapsePending, pendingContentFocusTransfer, showSidebar, closingAnimationRunning) {
+        if (!showSidebar || !pendingContentFocusTransfer || isSidebarExpanded || sidebarCollapsePending || closingAnimationRunning) {
             return@LaunchedEffect
         }
-        repeat(2) { withFrameNanos { } }
-        runCatching { contentFocusRequester.requestFocus() }
+        withFrameNanos { }
+        if (!focusReturn.restore()) {
+            runCatching { contentFocusRequester.requestFocus() }
+        }
         pendingContentFocusTransfer = false
     }
 
@@ -2323,6 +2360,9 @@ private fun ModernSidebarScaffold(
         modifier = Modifier
             .fillMaxSize()
             .onPreviewKeyEvent { keyEvent ->
+                // Consume the closing key through release, even after focus moves into content.
+                if (closeKeyGuard.consume(keyEvent.nativeKeyEvent)) return@onPreviewKeyEvent true
+                if (pendingContentFocusTransfer && isBlockedContentKey(keyEvent.key)) return@onPreviewKeyEvent true
                 // Consume all Back key events after long-press until released,
                 // preventing the exit-app BackHandler from firing during the hold.
                 if (longPressBackHeld.value && keyEvent.key == Key.Back) {
@@ -2350,9 +2390,7 @@ private fun ModernSidebarScaffold(
                         ) {
                             if (!longPressBackHeld.value) {
                                 longPressBackHeld.value = true
-                                isSidebarExpanded = true
-                                sidebarCollapsePending = false
-                                pendingSidebarFocusRequest = true
+                                openSidebar()
                             }
                             return@onPreviewKeyEvent true
                         }
@@ -2374,7 +2412,7 @@ private fun ModernSidebarScaffold(
                     }
                 }
                 .onKeyEvent { keyEvent ->
-                    if (showSidebar && !isSidebarExpanded && !showProfilePicker && keyEvent.type == KeyEventType.KeyDown) {
+                    if (showSidebar && !isSidebarExpanded && !showProfilePicker && !pendingContentFocusTransfer && keyEvent.type == KeyEventType.KeyDown) {
                         if (!keepFloatingPillExpanded) {
                             when (keyEvent.key) {
                                 Key.DirectionDown -> isFloatingPillHidden = true
@@ -2390,9 +2428,7 @@ private fun ModernSidebarScaffold(
                             if (focusManager.moveFocus(if (isRtl) FocusDirection.Right else FocusDirection.Left)) {
                                 true
                             } else {
-                                isSidebarExpanded = true
-                                sidebarCollapsePending = false
-                                pendingSidebarFocusRequest = true
+                                openSidebar()
                                 true
                             }
                         } else {
@@ -2404,8 +2440,9 @@ private fun ModernSidebarScaffold(
                 }
         ) {
             CompositionLocalProvider(
-                LocalSidebarExpanded provides isSidebarExpanded,
-                LocalContentFocusRequester provides contentFocusRequester
+                LocalSidebarExpanded provides (isSidebarExpanded || showProfilePicker || pendingContentFocusTransfer),
+                LocalContentFocusRequester provides contentFocusRequester,
+                LocalSidebarFocusReturn provides focusReturn
             ) {
                 NuvioNavHost(
                     navController = navController,
@@ -2437,9 +2474,7 @@ private fun ModernSidebarScaffold(
                     static = true,
                     modifier = Modifier.fillMaxWidth(),
                     onExpand = {
-                        isSidebarExpanded = true
-                        sidebarCollapsePending = false
-                        pendingSidebarFocusRequest = true
+                        openSidebar()
                     }
                 )
             }
@@ -2518,6 +2553,7 @@ private fun ModernSidebarScaffold(
                             Key.DirectionRight, Key.DirectionLeft -> {
                                 val collapseKey = if (isRtl) Key.DirectionLeft else Key.DirectionRight
                                 if (keyEvent.key == collapseKey) {
+                                    closeKeyGuard.arm(keyEvent.nativeKeyEvent)
                                     pendingContentFocusTransfer = true
                                     sidebarCollapsePending = true
                                     true
@@ -2581,9 +2617,7 @@ private fun ModernSidebarScaffold(
                                 .width((compactWidth * glassUnit).dp),
                             onExpand = {
                                 showProfilePicker = false
-                                isSidebarExpanded = true
-                                sidebarCollapsePending = false
-                                pendingSidebarFocusRequest = true
+                                openSidebar()
                             }
                         )
                     }
