@@ -63,9 +63,6 @@ import com.nuvio.tv.ui.components.BrandWordmark
 import com.nuvio.tv.ui.components.ProfileAvatarCircle
 import com.nuvio.tv.ui.util.contentTextDirection
 import com.nuvio.tv.ui.util.rememberRawSvgPainter
-import dev.chrisbanes.haze.HazeState
-import dev.chrisbanes.haze.HazeInputScale
-import dev.chrisbanes.haze.hazeEffect
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -80,39 +77,27 @@ private val GlassSelectedColor = Color.White.copy(alpha = 0.10f)
 
 internal data class SidebarProfileChoice(val id: Int, val name: String, val colorHex: String, val avatarUrl: String?)
 
-// Shared material: experimental GLES optical backdrop, with Haze/solid fallback.
+// Solid fallback is always drawn first; GPU material replaces it when ready.
 @Composable
 internal fun Modifier.sidebarGlassSurface(
     shape: RoundedCornerShape,
     referenceScale: Float,
-    blurEnabled: Boolean,
-    hazeState: HazeState?
+    gpuMaterial: SidebarGpuMaterial?
 ): Modifier {
-    // RenderEffect on supported devices, with no full-scene bitmap readback.
-    val useHaze = blurEnabled && hazeState != null &&
-        android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S
-    val tint = remember(useHaze) {
-        if (useHaze) Brush.verticalGradient(listOf(Color(0x70434C52), Color(0x50383E42)))
-        else Brush.verticalGradient(listOf(Color(0xFF414B54), Color(0xFF343B42)))
+    val tint = remember {
+        Brush.verticalGradient(listOf(Color(0xFF414B54), Color(0xFF343B42)))
     }
     val rim = remember {
         Brush.verticalGradient(
             listOf(Color.White.copy(alpha = 0.15f), Color.White.copy(alpha = 0.07f), Color.White.copy(alpha = 0.12f))
         )
     }
-    val backdrop = if (useHaze && hazeState != null) {
-        Modifier.hazeEffect(state = hazeState) {
-            blurRadius = (90 * referenceScale).dp
-            noiseFactor = 0f
-            inputScale = HazeInputScale.Fixed(0.33f)
-        }
-    } else Modifier
     return this
         .shadow((48 * referenceScale).dp, shape, clip = false,
             ambientColor = Color.Black.copy(alpha = 0.40f), spotColor = Color.Black.copy(alpha = 0.40f))
         .clip(shape)
-        .then(backdrop)
         .background(tint, shape)
+        .sidebarGpuBackdrop(gpuMaterial)
         .border((referenceScale).dp, rim, shape)
 }
 
