@@ -56,6 +56,39 @@ jobs:
             touch local.dev.properties
           fi
 
+      - name: Configure official Nuvio Cloud client defaults
+        if: github.ref == 'refs/heads/apple-tv-gl-material-v3'
+        env:
+          # Public client configuration published by NuvioMedia/self-host.
+          CLOUD_URL: 'https://api.nuvio.tv'
+          CLOUD_PUBLISHABLE_KEY: 'sb_publishable_1Clq8rlTVACkdcZuqr6_AD__xUUC_EN'
+        run: |
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+          files = [Path("local.dev.properties"), Path("local.properties")]
+          def read_value(name):
+              for file in files:
+                  for line in reversed(file.read_text().splitlines()):
+                      if line.startswith(name + "="):
+                          value = line.split("=", 1)[1].strip()
+                          if value:
+                              return value
+              return ""
+          url = read_value("NUVIO_SUPABASE_URL")
+          key = read_value("NUVIO_SUPABASE_ANON_KEY")
+          if not url and not key:
+              with files[0].open("a") as out:
+                  out.write("\nNUVIO_SUPABASE_URL=" + os.environ["CLOUD_URL"] + "\n")
+                  out.write("NUVIO_SUPABASE_ANON_KEY=" + os.environ["CLOUD_PUBLISHABLE_KEY"] + "\n")
+                  out.write("AVATAR_PUBLIC_BASE_URL=" + os.environ["CLOUD_URL"] + "/storage/v1/object/public/avatars\n")
+              print("Official public cloud client configuration added")
+          elif not url.startswith("https://") or not key:
+              raise SystemExit("Incomplete backend configuration; supply a matching URL and public key")
+          else:
+              print("Existing backend configuration preserved")
+          PY
+
       - name: Prepare CI signing config
         run: |
           keytool -genkeypair \
@@ -88,12 +121,12 @@ jobs:
       - name: Stage identifiable glass OpenGL APK
         run: |
           mkdir -p "$RUNNER_TEMP/glass-preview"
-          cp app/build/outputs/apk/full/debug/app-full-universal-debug.apk "$RUNNER_TEMP/glass-preview/nuvio-glass-material-v3-debug.apk"
+          cp app/build/outputs/apk/full/debug/app-full-universal-debug.apk "$RUNNER_TEMP/glass-preview/nuvio-glass-material-v3-cloud-debug.apk"
 
       - name: Upload fullDebug APK
         uses: actions/upload-artifact@v7
         with:
-          path: ${{ runner.temp }}/glass-preview/nuvio-glass-material-v3-debug.apk
+          path: ${{ runner.temp }}/glass-preview/nuvio-glass-material-v3-cloud-debug.apk
           archive: false
           if-no-files-found: error
           retention-days: 7
