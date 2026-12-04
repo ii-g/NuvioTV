@@ -16,7 +16,6 @@ import androidx.compose.foundation.lazy.LazyListItemInfo
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
@@ -31,7 +30,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
-import com.nuvio.tv.LocalSidebarFocusReturn
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.foundation.focusGroup
@@ -157,36 +155,6 @@ internal fun ModernHomeRowsList(
 
     val rowFocusRequesters = remember { mutableMapOf<String, FocusRequester>() }
     val stableItemFocusRequestersByRow = remember { mutableMapOf<String, StableRef<MutableMap<Int, FocusRequester>>>() }
-
-    // The floating sidebar remembers the exact currently focused card, not
-    // just the LazyColumn/row. Resolve by stable item key if data changes
-    // while the menu owns focus; never focus a different index by accident.
-    val sidebarFocusReturn = LocalSidebarFocusReturn.current
-    val latestRowsForFocusReturn = rememberUpdatedState(carouselRows)
-    DisposableEffect(sidebarFocusReturn, activeRowKey, activeItemIndex) {
-        val capture: () -> (() -> Boolean)? = capture@{
-            val rowKey = activeRowKey.value ?: return@capture null
-            val index = activeItemIndex.value
-            val row = latestRowsForFocusReturn.value.list.firstOrNull { it.key == rowKey }
-                ?: return@capture null
-            val itemKey = row.items.list.getOrNull(index)?.key ?: return@capture null
-            val restore: () -> Boolean = restore@{
-                val currentRow = latestRowsForFocusReturn.value.list.firstOrNull { it.key == rowKey }
-                    ?: return@restore false
-                val currentIndex = currentRow.items.list.indexOfFirst { it.key == itemKey }
-                if (currentIndex < 0) return@restore false
-                val requester = stableItemFocusRequestersByRow[rowKey]?.value?.get(currentIndex)
-                    ?: return@restore false
-                requester.requestFocus()
-            }
-            restore
-        }
-        sidebarFocusReturn?.captureTarget = capture
-        onDispose {
-            if (sidebarFocusReturn?.captureTarget === capture) sidebarFocusReturn.captureTarget = null
-        }
-    }
-
 
     val density = LocalDensity.current
     val context = LocalContext.current
