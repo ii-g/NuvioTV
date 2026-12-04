@@ -5,6 +5,7 @@ import android.util.Log
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -43,6 +44,7 @@ internal class SidebarGlassEngine(private val layer: GraphicsLayer) {
     private var region by mutableStateOf<GlassRegion?>(null)
     var frame by mutableStateOf<ImageBitmap?>(null)
         private set
+    var pauseCapture by mutableStateOf(false)
     var failed by mutableStateOf(false)
         private set
 
@@ -96,6 +98,12 @@ internal class SidebarGlassEngine(private val layer: GraphicsLayer) {
                     delay(80)
                     continue
                 }
+                // Keep an existing material frame while the overlay moves; the crop
+                // still follows the surface every frame. Never delay the first frame.
+                if (pauseCapture && frame != null) {
+                    delay(32)
+                    continue
+                }
                 val snapshot = layer.toImageBitmap().asAndroidBitmap()
                 try {
                     val result = withContext(dispatcher) {
@@ -145,9 +153,10 @@ internal class SidebarGlassEngine(private val layer: GraphicsLayer) {
 }
 
 @Composable
-internal fun rememberSidebarGlassEngine(enabled: Boolean): SidebarGlassEngine {
+internal fun rememberSidebarGlassEngine(enabled: Boolean, pauseCapture: Boolean = false): SidebarGlassEngine {
     val layer = rememberGraphicsLayer()
     val engine = remember(layer) { SidebarGlassEngine(layer) }
+    SideEffect { engine.pauseCapture = pauseCapture }
     LaunchedEffect(engine, enabled) {
         if (enabled) engine.run() else engine.clear()
     }
