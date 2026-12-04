@@ -2111,6 +2111,7 @@ private fun ModernSidebarScaffold(
     var isSidebarExpanded by remember { mutableStateOf(false) }
     var showProfilePicker by remember { mutableStateOf(false) }
     val pickerFocusRequester = remember { FocusRequester() }
+    val profileHeaderFocusRequester = remember { FocusRequester() }
     var sidebarCollapsePending by remember { mutableStateOf(false) }
     var pendingContentFocusTransfer by remember { mutableStateOf(false) }
     var pendingSidebarFocusRequest by remember { mutableStateOf(false) }
@@ -2309,8 +2310,8 @@ private fun ModernSidebarScaffold(
     }
 
     val closingAnimationRunning = transition.isRunning || transition.currentState == GlassMenuState.Expanded || pickerAnimating
-    LaunchedEffect(isSidebarExpanded, sidebarCollapsePending, pendingContentFocusTransfer, showSidebar, closingAnimationRunning) {
-        if (!showSidebar || !pendingContentFocusTransfer || isSidebarExpanded || sidebarCollapsePending || closingAnimationRunning) {
+    LaunchedEffect(isSidebarExpanded, sidebarCollapsePending, pendingContentFocusTransfer, showSidebar, closingAnimationRunning, transition.currentState, target) {
+        if (!showSidebar || !pendingContentFocusTransfer || isSidebarExpanded || sidebarCollapsePending || closingAnimationRunning || transition.currentState != target) {
             return@LaunchedEffect
         }
         withFrameNanos { }
@@ -2525,7 +2526,7 @@ private fun ModernSidebarScaffold(
                                 } else {
                                     val previous = focusedDrawerIndex - 1
                                     drawerItems.getOrNull(previous)?.route?.let { drawerItemFocusRequesters[it]?.requestFocus() }
-                                        ?: if (previous < 0 && hasSidebarProfileItem) focusManager.moveFocus(FocusDirection.Up) else false
+                                        ?: if (previous < 0 && hasSidebarProfileItem) profileHeaderFocusRequester.requestFocus() else false
                                     true
                                 }
                             }
@@ -2575,6 +2576,7 @@ private fun ModernSidebarScaffold(
                         listOffset = listOffset,
                         referenceScale = glassUnit,
                         drawerItemFocusRequesters = drawerItemFocusRequesters,
+                        profileHeaderFocusRequester = profileHeaderFocusRequester,
                         onDrawerItemFocused = { focusedDrawerIndex = it },
                         onDrawerItemClick = { targetRoute ->
                             keyboardController?.hide()
