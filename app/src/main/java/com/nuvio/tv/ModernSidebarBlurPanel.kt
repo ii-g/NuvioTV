@@ -113,6 +113,7 @@ internal fun ModernSidebarBlurPanel(
     listOffset: Float,
     referenceScale: Float,
     drawerItemFocusRequesters: Map<String, FocusRequester>,
+    profileHeaderFocusRequester: FocusRequester,
     onDrawerItemFocused: (Int) -> Unit,
     onDrawerItemClick: (String) -> Unit,
     activeProfileName: String,
@@ -153,7 +154,7 @@ internal fun ModernSidebarBlurPanel(
                         if (it) onDrawerItemFocused(drawerItems.size)
                     },
                     onClick = onSwitchProfile,
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.weight(1f).focusRequester(profileHeaderFocusRequester)
                 )
             } else if (activeProfileName.isNotEmpty()) {
                 Row(modifier = Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
