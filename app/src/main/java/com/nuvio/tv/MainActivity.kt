@@ -47,8 +47,9 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.wrapContentSize
-import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -2219,27 +2220,32 @@ private fun ModernSidebarScaffold(
         }
 
         if (showSidebar && (sidebarVisible || sidebarShowExpandedPanel)) {
-            val showExpandedPanel = isSidebarExpanded || sidebarShowExpandedPanel
             val canShowCompactPill = !sidebarCollapsed && selectedDrawerRoute != Screen.Search.route
-            val showCompactPill = canShowCompactPill && sidebarShowCollapsedPill
             val progress = sidebarExpandProgress.coerceIn(0f, 1f)
             val iconOnly = isFloatingPillIconOnly && !keepFloatingPillExpanded
+            val compactLabelProgress by animateFloatAsState(
+                targetValue = if (iconOnly) 0f else 1f,
+                animationSpec = tween(180, easing = FastOutSlowInEasing),
+                label = "compactLabelMorph"
+            )
+            val textMeasurer = rememberTextMeasurer()
             val density = LocalDensity.current
-            var pillWidthPx by remember(selectedDrawerItem.label, glassUnit) { mutableIntStateOf(0) }
-            val estimatedPillWidth = ((if (iconOnly) 60 else 89 + selectedDrawerItem.label.length * 14)
-                .coerceIn(60, 358) * glassUnit).dp
-            val pillWidth = if (pillWidthPx > 0) with(density) { pillWidthPx.toDp() }
-                .coerceIn((60 * glassUnit).dp, (358 * glassUnit).dp) else estimatedPillWidth
-            val expandedWidth = (358 * glassUnit).dp
-            val expandedHeight = ((140 + 72 * drawerItems.size + 4 * (drawerItems.size - 1).coerceAtLeast(0)) * glassUnit).dp
-            val compactHeight = (60 * glassUnit).dp
+            val labelPx = textMeasurer.measure(
+                text = AnnotatedString(selectedDrawerItem.label),
+                style = TextStyle(fontSize = (28 * glassUnit).sp, fontWeight = FontWeight.Medium),
+                maxLines = 1,
+                softWrap = false
+            ).size.width
+            val labelUnits = with(density) { labelPx.toDp().value } / glassUnit.coerceAtLeast(0.01f)
+            val compactWidth = (60f + (labelUnits + 29f) * compactLabelProgress).coerceIn(60f, 328f)
+            val expandedHeight = 140f + 72f * drawerItems.size + 4f * (drawerItems.size - 1).coerceAtLeast(0)
             val inset = ((59f - 24f * progress) * glassUnit).dp
-            val glassWidth = pillWidth + (expandedWidth - pillWidth) * progress
-            val glassHeight = compactHeight + (expandedHeight - compactHeight) * progress
+            val glassWidth = ((compactWidth + (358f - compactWidth) * progress) * glassUnit).dp
+            val glassHeight = ((60f + (expandedHeight - 60f) * progress) * glassUnit).dp
             val glassShape = RoundedCornerShape(((30f + 22f * progress) * glassUnit).dp)
 
-            // One material surface owns both states; the children are content only.
-            if (showExpandedPanel || showCompactPill) {
+            // One surface and one persistent keyed content tree for both states.
+            if (canShowCompactPill || isSidebarExpanded || sidebarShowExpandedPanel) {
                 Box(
                     modifier = Modifier.align(Alignment.TopStart)
                         .padding(start = inset, top = inset)
@@ -2249,15 +2255,6 @@ private fun ModernSidebarScaffold(
                         modifier = Modifier.width(glassWidth).height(glassHeight)
                             .sidebarGlassSurface(glassShape, glassUnit, modernSidebarBlurEnabled,
                                 sidebarHazeState, opticalGlassEngine)
-                    ) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .wrapContentSize(Alignment.TopStart, unbounded = true)
-                    .width(expandedWidth)
-                    .graphicsLayer {
-                        alpha = ((sidebarExpandProgress - 0.45f) / 0.55f).coerceIn(0f, 1f)
-                    }
                     .selectableGroup()
                     .onFocusChanged { sidebarHasFocus = it.hasFocus }
                     .onPreviewKeyEvent { keyEvent ->
@@ -2308,14 +2305,19 @@ private fun ModernSidebarScaffold(
                             else -> false
                         }
                     }
-            ) {
-                if (showExpandedPanel) {
+                    ) {
                     ModernSidebarBlurPanel(
                         drawerItems = drawerItems,
                         selectedDrawerRoute = selectedDrawerRoute,
                         keepSidebarFocusDuringCollapse = keepSidebarFocusDuringCollapse,
-                        sidebarLabelAlpha = sidebarLabelAlpha,
-                        sidebarIconScale = sidebarIconScale,
+                        compactRoute = selectedDrawerItem.route,
+                        compactLabelProgress = compactLabelProgress,
+                        compactWidth = compactWidth,
+                        onExpand = {
+                            isSidebarExpanded = true
+                            sidebarCollapsePending = false
+                            pendingSidebarFocusRequest = true
+                        },
                         sidebarExpandProgress = sidebarExpandProgress,
                         referenceScale = glassUnit,
                         drawerItemFocusRequesters = drawerItemFocusRequesters,
@@ -2339,100 +2341,9 @@ private fun ModernSidebarScaffold(
                         showProfileSelector = showProfileSelector,
                         onSwitchProfile = onSwitchProfile
                     )
-                }
-            }
-
-            if (showCompactPill) {
-                CollapsedSidebarPill(
-                    label = selectedDrawerItem.label,
-                    iconRes = selectedDrawerItem.iconRes,
-                    icon = selectedDrawerItem.icon,
-                    referenceScale = glassUnit,
-                    iconOnly = iconOnly,
-                    onWidthChanged = { pillWidthPx = it },
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .wrapContentSize(Alignment.TopStart, unbounded = true)
-                        .graphicsLayer {
-                            alpha = (1f - sidebarExpandProgress / 0.45f).coerceIn(0f, 1f)
-                        },
-                    onExpand = {
-                        isSidebarExpanded = true
-                        sidebarCollapsePending = false
-                        pendingSidebarFocusRequest = true
-                    }
-                )
-            }
                     }
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun CollapsedSidebarPill(
-    label: String,
-    iconRes: Int?,
-    icon: ImageVector?,
-    referenceScale: Float,
-    iconOnly: Boolean,
-    onWidthChanged: (Int) -> Unit,
-    modifier: Modifier = Modifier,
-    onExpand: () -> Unit
-) {
-    // Nominal 1080p reference: 50-unit disc, 5-unit inset, 34-unit glyph,
-    // 10-unit text gap and 24-unit trailing padding.
-    val discSize = (50 * referenceScale).dp
-    val inset = (5 * referenceScale).dp
-    Row(
-        modifier = modifier
-            .focusProperties { canFocus = false }
-            .clickable(onClick = onExpand)
-            .semantics {
-                role = Role.Button
-                contentDescription = label
-            }
-            .height((60 * referenceScale).dp)
-            .onSizeChanged { onWidthChanged(it.width) }
-            .padding(horizontal = inset),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Box(
-            modifier = Modifier
-                .size(discSize)
-                .background(Color.White.copy(alpha = 0.20f), CircleShape),
-            contentAlignment = Alignment.Center
-        ) {
-            DrawerItemIcon(
-                iconRes = iconRes,
-                icon = icon,
-                tint = Color.White,
-                modifier = Modifier.size((34 * referenceScale).dp)
-            )
-        }
-        AnimatedVisibility(
-            visible = !iconOnly,
-            enter = expandHorizontally(
-                animationSpec = spring(dampingRatio = 0.88f, stiffness = 185f),
-                expandFrom = Alignment.Start,
-                clip = true
-            ),
-            exit = shrinkHorizontally(
-                animationSpec = spring(dampingRatio = 0.90f, stiffness = 230f),
-                shrinkTowards = Alignment.Start,
-                clip = true
-            )
-        ) {
-            Text(
-                text = label,
-                color = Color(0xF0FFFFFF),
-                fontSize = (28 * referenceScale).sp,
-                fontWeight = FontWeight.Medium,
-                modifier = Modifier.padding(start = (10 * referenceScale).dp, end = (19 * referenceScale).dp),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
         }
     }
 }
