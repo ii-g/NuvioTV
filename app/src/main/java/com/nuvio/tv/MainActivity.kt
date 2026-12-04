@@ -234,6 +234,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
@@ -385,6 +387,7 @@ open class MainActivity : ComponentActivity() {
     private val pendingLaunchIntent = MutableStateFlow<Intent?>(null)
 
     private lateinit var jankStats: JankStats
+    private var foregroundTrackingRefresh: Job? = null
     private val sidebarPerf = SidebarFrameDiagnostics()
 
     /** Activity-level launcher for external video players. Survives all navigation changes. */
@@ -419,7 +422,7 @@ open class MainActivity : ComponentActivity() {
     @OptIn(ExperimentalFoundationApi::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen()
-        super.onCreate(savedInstanceState)
+        sidebarTrace("Startup/activitySuper") { super.onCreate(savedInstanceState) }
         isFirstResumeAfterCreate = true
         sidebarPerf.mark("activity_create")
         window?.setBackgroundDrawable(ColorDrawable(android.graphics.Color.TRANSPARENT))
@@ -427,11 +430,13 @@ open class MainActivity : ComponentActivity() {
         // Wire the Activity-level launcher to the tracker
         externalPlaybackTracker.activityLauncher = externalPlayerLauncher
 
-        PluginRuntimeHooks.onActivityCreate(this)
+        sidebarTrace("Startup/activityPluginHooks") { PluginRuntimeHooks.onActivityCreate(this) }
 
         window?.decorView?.post {
-            val snapshot = com.nuvio.tv.core.player.DisplayCapabilities.detect(this)
-            com.nuvio.tv.core.player.DisplayCapabilities.logSummary(snapshot)
+            sidebarTrace("Startup/displayCapabilities") {
+                val snapshot = com.nuvio.tv.core.player.DisplayCapabilities.detect(this)
+                com.nuvio.tv.core.player.DisplayCapabilities.logSummary(snapshot)
+            }
         }
 
         // Extract extras set by the Continue Watching launcher channel preview programs.
@@ -1531,18 +1536,25 @@ open class MainActivity : ComponentActivity() {
         ambientIdleController.dismiss()
         if (::jankStats.isInitialized) jankStats.isTrackingEnabled = true
         sidebarPerf.mark("activity_resume")
-        memberAccessRepository.refreshIfStale()
+        sidebarTrace("Startup/refreshMemberAccess") { memberAccessRepository.refreshIfStale() }
+        // These services own IO scopes. Keep their scheduling on the lifecycle
+        // thread, but move provider enumeration and refresh off the UI thread.
         lifecycleScope.launch {
-            deviceSessionRegistration.requestForegroundRegistration()
-            startupSyncService.requestForegroundSync()
-        }
-        lifecycleScope.launch {
-            val refreshIntent = if (isFirstResumeAfterCreate) {
-                isFirstResumeAfterCreate = false
-                TrackingRefreshIntent.INVALIDATED
-            } else {
-                TrackingRefreshIntent.AUTOMATIC
+            sidebarTrace("Startup/scheduleForegroundSync") {
+                deviceSessionRegistration.requestForegroundRegistration()
+                startupSyncService.requestForegroundSync()
             }
+        }
+        val refreshIntent = if (isFirstResumeAfterCreate) {
+            isFirstResumeAfterCreate = false
+            TrackingRefreshIntent.INVALIDATED
+        } else {
+            TrackingRefreshIntent.AUTOMATIC
+        }
+        // Do not overlap foreground refreshes on quick pause/resume.
+        val previousRefresh = foregroundTrackingRefresh
+        foregroundTrackingRefresh = lifecycleScope.launch(Dispatchers.IO) {
+            previousRefresh?.join()
             trackingProgressRefreshCoordinator.refreshConnected(refreshIntent)
         }
     }
@@ -2292,7 +2304,7 @@ private fun ModernSidebarScaffold(
     )
 
     // Keep the content draw modifier instance stable through menu animation frames.
-    val contentBackdropModifier = remember(gpuMaterial) { gpuMaterial?.sourceModifier() ?: Modifier }
+    val contentBackdropModifier = Modifier.sidebarGpuSource(gpuMaterial, gpuMaterialActive)
     val diagnosticView = LocalView.current
     val diagnosticPhase = when {
         !showSidebar -> "hidden"
@@ -2306,7 +2318,7 @@ private fun ModernSidebarScaffold(
         val state = PerformanceMetricsState.getHolderForHierarchy(diagnosticView).state
         state?.putState("SidebarPhase", diagnosticPhase)
         state?.putState("SidebarGPU", if (gpuMaterialActive) "requested" else "off")
-        diagnostics.mark("phase=$diagnosticPhase gpuRequested=$gpuMaterialActive backend=${gpuMaterial != null}")
+        diagnostics.mark("phase=$diagnosticPhase gpuRequested=$gpuMaterialActive backend=${gpuMaterialActive && gpuMaterial != null}")
     }
 
     val closingAnimationRunning = transition.isRunning || transition.currentState == GlassMenuState.Expanded || pickerAnimating
