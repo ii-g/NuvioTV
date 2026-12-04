@@ -38,4 +38,29 @@ class SidebarGlRendererTest {
             source.recycle()
         }
     }
+    @Test
+    fun frostedMaterialSuppressesRepeatedHighFrequencyTextLikeStripes() {
+        val source = Bitmap.createBitmap(640, 360, Bitmap.Config.ARGB_8888)
+        val pixels = IntArray(640 * 360) { i ->
+            if ((i % 640) % 12 < 3) Color.WHITE else Color.BLACK
+        }
+        source.setPixels(pixels, 0, 640, 0, 0, 640, 360)
+        try {
+            SidebarGlRenderer().use { gl ->
+                gl.prepare(source)
+                val output = gl.render(0.2f, 0.2f, 0.6f, 0.6f, false)
+                try {
+                    val y = output.height / 2
+                    val samples = (output.width / 4 until output.width * 3 / 4)
+                        .map { Color.red(output.getPixel(it, y)) }
+                    assertTrue("Stripe contrast must be suppressed", samples.maxOrNull()!! - samples.minOrNull()!! <= 8)
+                } finally {
+                    output.recycle()
+                }
+            }
+        } finally {
+            source.recycle()
+        }
+    }
+
 }
