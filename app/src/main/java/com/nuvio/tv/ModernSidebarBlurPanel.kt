@@ -74,19 +74,18 @@ internal fun Modifier.sidebarGlassSurface(
     referenceScale: Float,
     blurEnabled: Boolean,
     hazeState: HazeState?,
-    opticalEngine: SidebarGlassEngine,
-    compact: Boolean = false
+    opticalEngine: SidebarGlassEngine
 ): Modifier {
-    val useOptical = blurEnabled && opticalEngine.frame(compact) != null && !opticalEngine.failed
+    val useOptical = blurEnabled && opticalEngine.frame != null && opticalEngine.currentRegion() != null && !opticalEngine.failed
     val useHaze = blurEnabled && !useOptical && hazeState != null &&
         android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S
-    val useBlur = useOptical || useHaze
-    val tint = remember(useBlur) {
-        if (useBlur) Brush.verticalGradient(
-            listOf(Color(0x70434C52), Color(0x50383E42), Color(0x5046433E))
-        ) else Brush.verticalGradient(
-            listOf(Color(0xFF414B54), Color(0xFF343B42))
-        )
+    // GLES has already applied the material color transform. Do not darken it twice.
+    val tint = remember(useOptical, useHaze) {
+        when {
+            useOptical -> Brush.verticalGradient(listOf(Color.Transparent, Color.Transparent))
+            useHaze -> Brush.verticalGradient(listOf(Color(0x70434C52), Color(0x50383E42)))
+            else -> Brush.verticalGradient(listOf(Color(0xFF414B54), Color(0xFF343B42)))
+        }
     }
     val rim = remember {
         Brush.verticalGradient(
@@ -95,17 +94,17 @@ internal fun Modifier.sidebarGlassSurface(
     }
     val backdrop = if (useHaze && hazeState != null) {
         Modifier.hazeEffect(state = hazeState) {
-            blurRadius = (56 * referenceScale).dp
-            noiseFactor = if (compact) 0f else 0.012f
+            blurRadius = (90 * referenceScale).dp
+            noiseFactor = 0f
             inputScale = HazeInputScale.Fixed(0.66f)
         }
     } else Modifier
     return this
-        .shadow(((if (compact) 16 else 32) * referenceScale).dp, shape, clip = false,
+        .shadow((32 * referenceScale).dp, shape, clip = false,
             ambientColor = Color.Black.copy(alpha = 0.40f), spotColor = Color.Black.copy(alpha = 0.40f))
         .clip(shape)
         .then(backdrop)
-        .then(if (blurEnabled) Modifier.glassOpticalBackdrop(opticalEngine, compact) else Modifier)
+        .then(if (blurEnabled) Modifier.glassOpticalBackdrop(opticalEngine) else Modifier)
         .background(tint, shape)
         .border((referenceScale).dp, rim, shape)
 }
@@ -118,10 +117,6 @@ internal fun ModernSidebarBlurPanel(
     sidebarLabelAlpha: Float,
     sidebarIconScale: Float,
     sidebarExpandProgress: Float,
-    blurEnabled: Boolean,
-    sidebarHazeState: HazeState,
-    opticalEngine: SidebarGlassEngine,
-    panelShape: RoundedCornerShape,
     referenceScale: Float,
     drawerItemFocusRequesters: Map<String, FocusRequester>,
     onDrawerItemFocused: (Int) -> Unit,
@@ -132,7 +127,6 @@ internal fun ModernSidebarBlurPanel(
     showProfileSelector: Boolean,
     onSwitchProfile: () -> Unit
 ) {
-    val useBlur = blurEnabled && sidebarExpandProgress > 0.01f
     var focusedRoute by remember { mutableStateOf<String?>(null) }
     var profileFocused by remember { mutableStateOf(false) }
     val focusEnabled = keepSidebarFocusDuringCollapse
@@ -140,7 +134,6 @@ internal fun ModernSidebarBlurPanel(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .sidebarGlassSurface(panelShape, referenceScale, useBlur, sidebarHazeState, opticalEngine)
             .padding(start = (15 * referenceScale).dp, end = (15 * referenceScale).dp, top = (20 * referenceScale).dp, bottom = (12 * referenceScale).dp)
     ) {
         Row(
