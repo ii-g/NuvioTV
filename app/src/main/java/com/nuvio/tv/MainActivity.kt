@@ -2328,17 +2328,13 @@ private fun ModernSidebarScaffold(
                     label = selectedDrawerItem.label,
                     iconRes = selectedDrawerItem.iconRes,
                     icon = selectedDrawerItem.icon,
+                    referenceScale = glassUnit,
                     iconOnly = isFloatingPillIconOnly && !keepFloatingPillExpanded,
                     blurEnabled = modernSidebarBlurEnabled,
                     hazeState = if (modernSidebarBlurEnabled) sidebarHazeState else null,
                     modifier = Modifier
                         .align(Alignment.TopStart)
-                        .offset {
-                            IntOffset(
-                                (NuvioTheme.spacing.lg - NuvioTheme.spacing.xxs).roundToPx(),
-                                (NuvioTheme.spacing.lg + sidebarDeflateOffsetY).roundToPx()
-                            )
-                        }
+                        .padding(start = (59 * glassUnit).dp, top = (59 * glassUnit).dp)
                         .graphicsLayer {
                             val progress = sidebarExpandProgress.coerceIn(0f, 1f)
                             alpha = 1f - progress
@@ -2363,26 +2359,18 @@ private fun CollapsedSidebarPill(
     label: String,
     iconRes: Int?,
     icon: ImageVector?,
+    referenceScale: Float,
     iconOnly: Boolean,
     blurEnabled: Boolean,
     hazeState: HazeState? = null,
     modifier: Modifier = Modifier,
     onExpand: () -> Unit
 ) {
-    val pillShape = RoundedCornerShape(NuvioRadii.tokens.full)
-    val colors = NuvioTheme.colors
-    val bgElevated = colors.BackgroundElevated
-    val bgCard = colors.BackgroundCard
-    val borderBase = colors.Border
-    val mediaColors = colors.media
-    val pillBackgroundBrush = remember(blurEnabled) {
-        val alpha = if (blurEnabled) 0.65f else 0.96f
-        Brush.verticalGradient(listOf(
-            Color(0xFF1C1C1E).copy(alpha = alpha),
-            Color(0xFF1C1C1E).copy(alpha = alpha)
-        ))
-    }
-
+    // Nominal 1080p reference: 50-unit disc, 5-unit inset, 34-unit glyph,
+    // 10-unit text gap and 24-unit trailing padding.
+    val pillShape = RoundedCornerShape(50)
+    val discSize = (50 * referenceScale).dp
+    val inset = (5 * referenceScale).dp
     Row(
         modifier = modifier
             .focusProperties { canFocus = false }
@@ -2391,73 +2379,46 @@ private fun CollapsedSidebarPill(
                 role = Role.Button
                 contentDescription = label
             }
-            .padding(horizontal = NuvioTheme.spacing.hairline, vertical = NuvioTheme.spacing.xxs),
+            .height((60 * referenceScale).dp)
+            .sidebarGlassSurface(pillShape, referenceScale, blurEnabled, hazeState, compact = true)
+            .padding(horizontal = inset),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
             modifier = Modifier
-                .height(NuvioTheme.sizes.player.control)
-                .clip(pillShape)
-                .then(
-                    if (blurEnabled && hazeState != null) {
-                        Modifier.hazeEffect(state = hazeState) {
-                            blurRadius = 24.dp
-                            inputScale = HazeInputScale.Fixed(0.66f)
-                        }
-                    } else {
-                        Modifier
-                    }
-                )
-                .background(brush = pillBackgroundBrush, shape = pillShape)
+                .size(discSize)
+                .background(Color.White.copy(alpha = 0.20f), CircleShape),
+            contentAlignment = Alignment.Center
         ) {
-            Row(
-                modifier = Modifier
-                    .align(Alignment.CenterStart)
-                    .fillMaxHeight()
-                    .padding(start = 5.dp, end = 5.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(NuvioTheme.sizes.sidebar.leadingVisual),
-                    contentAlignment = Alignment.Center
-                ) {
-                    DrawerItemIcon(
-                        iconRes = iconRes,
-                        icon = icon,
-                        tint = NuvioTheme.colors.text.onOverlay,
-                        modifier = Modifier
-                            .size(NuvioTheme.sizes.sidebar.leadingVisual - NuvioTheme.spacing.md)
-                            .offset(y = (-0.5).dp)
-                    )
-                }
-
-                AnimatedVisibility(
-                    visible = !iconOnly,
-                    enter = expandHorizontally(
-                            animationSpec = tween(NuvioMotion.tokens.durations.fast, easing = FastOutSlowInEasing),
-                            expandFrom = Alignment.Start,
-                            clip = true
-                        ),
-                    exit = shrinkHorizontally(
-                            animationSpec = tween(NuvioMotion.tokens.durations.fast, easing = FastOutSlowInEasing),
-                            shrinkTowards = Alignment.Start,
-                            clip = true
-                        )
-                ) {
-                    Text(
-                        text = label,
-                        color = NuvioTheme.colors.text.onOverlay,
-                        style = androidx.tv.material3.MaterialTheme.typography.titleLarge.copy(
-                            lineHeight = 30.sp
-                        ),
-                        modifier = Modifier
-                            .padding(start = 9.dp, end = NuvioTheme.spacing.md - 5.dp)
-                            .offset(y = (-0.5).dp),
-                        maxLines = 1
-                    )
-                }
-            }
+            DrawerItemIcon(
+                iconRes = iconRes,
+                icon = icon,
+                tint = Color.White,
+                modifier = Modifier.size((34 * referenceScale).dp)
+            )
+        }
+        AnimatedVisibility(
+            visible = !iconOnly,
+            enter = expandHorizontally(
+                animationSpec = spring(dampingRatio = 0.88f, stiffness = 185f),
+                expandFrom = Alignment.Start,
+                clip = true
+            ),
+            exit = shrinkHorizontally(
+                animationSpec = spring(dampingRatio = 0.90f, stiffness = 230f),
+                shrinkTowards = Alignment.Start,
+                clip = true
+            )
+        ) {
+            Text(
+                text = label,
+                color = Color(0xF0FFFFFF),
+                fontSize = (28 * referenceScale).sp,
+                fontWeight = FontWeight.Medium,
+                modifier = Modifier.padding(start = (10 * referenceScale).dp, end = (19 * referenceScale).dp),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }
