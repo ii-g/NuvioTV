@@ -63,9 +63,9 @@ import kotlinx.coroutines.delay
 
 // Independent implementation using measured reference geometry at 1920x1080.
 // Scale by the viewport in dp, not by device pixels or a fixed TV density.
-private val GlassFocusedColor = Color(0xE6FFFFFF)
-private val GlassFocusedInk = Color(0xFF4E5662)
-private val GlassIdleInk = Color(0xCCFFFFFF)
+private val GlassFocusedColor = Color(0xFFF7F7FA)
+private val GlassFocusedInk = Color(0xFF3F4650)
+private val GlassIdleInk = Color(0xF0FFFFFF)
 
 @Composable
 internal fun ModernSidebarBlurPanel(
@@ -101,14 +101,14 @@ internal fun ModernSidebarBlurPanel(
     // Older devices and the disabled-blur preference use a readable solid fallback.
     val glassTint = remember(useBlur) {
         if (useBlur) Brush.verticalGradient(
-            listOf(Color(0x8050616C), Color(0x50343D44), Color(0x604A4842))
+            listOf(Color(0x70434C52), Color(0x50383E42), Color(0x5046433E))
         ) else Brush.verticalGradient(
             listOf(Color(0xFF414B54), Color(0xFF343B42))
         )
     }
     val glassRim = remember {
         Brush.verticalGradient(
-            listOf(Color.White.copy(alpha = 0.28f), Color.White.copy(alpha = 0.12f), Color.White.copy(alpha = 0.20f))
+            listOf(Color.White.copy(alpha = 0.15f), Color.White.copy(alpha = 0.07f), Color.White.copy(alpha = 0.12f))
         )
     }
     var focusedRoute by remember { mutableStateOf<String?>(null) }
@@ -123,7 +123,7 @@ internal fun ModernSidebarBlurPanel(
             .then(blurModifier)
             .background(glassTint, panelShape)
             .border((1 * referenceScale).dp, glassRim, panelShape)
-            .padding(start = (11 * referenceScale).dp, end = (11 * referenceScale).dp, top = (20 * referenceScale).dp, bottom = (19 * referenceScale).dp)
+            .padding(start = (15 * referenceScale).dp, end = (15 * referenceScale).dp, top = (20 * referenceScale).dp, bottom = (12 * referenceScale).dp)
     ) {
         Row(
             modifier = Modifier
@@ -164,10 +164,10 @@ internal fun ModernSidebarBlurPanel(
             Spacer(Modifier.width((8 * referenceScale).dp))
             SidebarClock(referenceScale)
         }
-        Spacer(Modifier.height((66 * referenceScale).dp))
+        Spacer(Modifier.height((58 * referenceScale).dp))
         Column(
             modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy((10 * referenceScale).dp)
+            verticalArrangement = Arrangement.spacedBy((4 * referenceScale).dp)
         ) {
             drawerItems.forEachIndexed { index, item ->
                 key(item.route) {
@@ -244,15 +244,14 @@ private fun GlassNavigationItem(
         label = "glassRowInk"
     )
     val disc by animateColorAsState(
-        targetValue = if (highlighted) Color(0xFFE0E2EC) else Color.White.copy(alpha = 0.10f),
+        targetValue = if (highlighted) Color(0xFFE2E5EF) else Color.White.copy(alpha = 0.15f),
         animationSpec = tween(140),
         label = "glassIconDisc"
     )
     Card(
         onClick = onClick,
         modifier = modifier
-            .padding(horizontal = (if (highlighted) 0f else 8f).times(referenceScale).dp)
-            .height((66 * referenceScale).dp)
+            .height((72 * referenceScale).dp)
             .onFocusChanged { onFocusChanged(it.hasFocus) }
             .focusProperties { canFocus = focusEnabled },
         colors = CardDefaults.colors(containerColor = background, focusedContainerColor = background),
@@ -266,13 +265,13 @@ private fun GlassNavigationItem(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height((66 * referenceScale).dp)
+                .height((72 * referenceScale).dp)
                 .semantics {
                     contentDescription = label
                     role = Role.Tab
                     this.selected = selected
                 }
-                .padding(start = ((if (highlighted) 8f else 0f) * referenceScale).dp, end = (16 * referenceScale).dp),
+                .padding(start = (6 * referenceScale).dp, end = (16 * referenceScale).dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
@@ -291,7 +290,7 @@ private fun GlassNavigationItem(
             Text(
                 text = label,
                 color = ink,
-                fontSize = (25 * referenceScale).sp,
+                fontSize = (28 * referenceScale).sp,
                 fontWeight = FontWeight.Medium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
