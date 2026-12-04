@@ -26,6 +26,7 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.keyframes
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.updateTransition
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
@@ -93,6 +94,7 @@ import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalView
@@ -1251,7 +1253,9 @@ open class MainActivity : ComponentActivity() {
                                         startDestination = startDestination,
                                         currentRoute = currentRoute,
                                         rootRoutes = rootRoutes,
-                                        drawerItems = drawerItems,
+                                        drawerItems = remember(drawerItems) {
+                                            drawerItems.sortedBy { if (it.route == Screen.Search.route) 0 else 1 }
+                                        },
                                         selectedDrawerRoute = selectedDrawerRoute,
                                         selectedDrawerItem = selectedDrawerItem,
                                         sidebarCollapsed = sidebarCollapsed,
@@ -1937,7 +1941,10 @@ private fun ModernSidebarScaffold(
     val showSidebar = currentRoute in rootRoutes
     val sidebarTokens = NuvioComponents.tokens.sidebar
     val collapsedSidebarWidth = if (sidebarCollapsed) NuvioTheme.spacing.none else sidebarTokens.collapsedWidth
-    val openSidebarWidth = sidebarTokens.expandedWidth
+    val configuration = LocalConfiguration.current
+    val glassUnit = minOf(configuration.screenWidthDp / 1920f, configuration.screenHeightDp / 1080f)
+        .coerceAtLeast(0.1f)
+    val openSidebarWidth = (393 * glassUnit).dp
 
     val focusManager = LocalFocusManager.current
     val isRtl = isRtlLayout()
@@ -2055,9 +2062,9 @@ private fun ModernSidebarScaffold(
     val sidebarExpandProgress by sidebarTransition.animateFloat(
         transitionSpec = {
             if (targetState) {
-                tween(durationMillis = NuvioMotion.tokens.durations.sidebarPanelIn, easing = FastOutSlowInEasing)
+                spring(dampingRatio = 0.88f, stiffness = 185f)
             } else {
-                tween(durationMillis = NuvioMotion.tokens.durations.sidebarPanelOut, easing = LinearOutSlowInEasing)
+                spring(dampingRatio = 0.90f, stiffness = 230f)
             }
         },
         label = "sidebarExpandProgress"
@@ -2209,21 +2216,21 @@ private fun ModernSidebarScaffold(
         }
 
         if (showSidebar && (sidebarVisible || sidebarShowExpandedPanel)) {
-            val panelShape = RoundedCornerShape(sidebarTokens.panelRadius)
+            val panelShape = RoundedCornerShape((52 * glassUnit).dp)
             val showExpandedPanel = isSidebarExpanded || sidebarShowExpandedPanel
 
             Box(
                 modifier = Modifier
                     .align(Alignment.TopStart)
                     .width(openSidebarWidth)
-                    .padding(start = NuvioTheme.spacing.lg - NuvioTheme.spacing.xxs, top = NuvioTheme.spacing.lg, bottom = NuvioTheme.spacing.md, end = NuvioTheme.spacing.sm)
+                    .padding(start = (35 * glassUnit).dp, top = (35 * glassUnit).dp, bottom = (35 * glassUnit).dp)
                     .graphicsLayer {
                         val progress = sidebarExpandProgress
                         alpha = sidebarSurfaceAlpha
-                        val s = 0.92f + 0.08f * progress
+                        val s = 0.80f + 0.20f * progress.coerceIn(0f, 1f)
                         scaleX = s
                         scaleY = s
-                        transformOrigin = TransformOrigin(0f, 0f)
+                        transformOrigin = TransformOrigin(if (isRtl) 1f else 0f, 0f)
                     }
                     .selectableGroup()
                     .onFocusChanged { sidebarHasFocus = it.hasFocus }
@@ -2264,7 +2271,7 @@ private fun ModernSidebarScaffold(
                             Key.DirectionRight, Key.DirectionLeft -> {
                                 val collapseKey = if (isRtl) Key.DirectionLeft else Key.DirectionRight
                                 if (keyEvent.key == collapseKey) {
-                                    pendingContentFocusTransfer = false
+                                    pendingContentFocusTransfer = true
                                     sidebarCollapsePending = true
                                     true
                                 } else {
@@ -2287,6 +2294,7 @@ private fun ModernSidebarScaffold(
                         blurEnabled = modernSidebarBlurEnabled,
                         sidebarHazeState = sidebarHazeState,
                         panelShape = panelShape,
+                        referenceScale = glassUnit,
                         drawerItemFocusRequesters = drawerItemFocusRequesters,
                         onDrawerItemFocused = { focusedDrawerIndex = it },
                         onDrawerItemClick = { targetRoute ->
@@ -2332,12 +2340,12 @@ private fun ModernSidebarScaffold(
                             )
                         }
                         .graphicsLayer {
-                            val progress = sidebarExpandProgress
+                            val progress = sidebarExpandProgress.coerceIn(0f, 1f)
                             alpha = 1f - progress
                             val s = 0.9f + (0.1f * (1f - progress))
                             scaleX = s
                             scaleY = s
-                            transformOrigin = TransformOrigin(0f, 0f)
+                            transformOrigin = TransformOrigin(if (isRtl) 1f else 0f, 0f)
                         },
                     onExpand = {
                         isSidebarExpanded = true
