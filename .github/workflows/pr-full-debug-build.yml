@@ -6,13 +6,16 @@ on:
     branches: [dev]
   workflow_dispatch:
   push:
-    branches: [apple-tv-gl-material-v3]
+    branches: [apple-tv-gpu-material]
     paths:
       - '.github/workflows/pr-full-debug-build.yml'
       - 'app/src/main/java/com/nuvio/tv/MainActivity.kt'
       - 'app/src/main/java/com/nuvio/tv/ModernSidebarBlurPanel.kt'
       - 'app/src/main/java/com/nuvio/tv/SidebarGlRenderer.kt'
       - 'app/src/main/java/com/nuvio/tv/SidebarGlassEngine.kt'
+      - 'app/src/main/java/com/nuvio/tv/SidebarGpuMaterial.kt'
+      - 'app/src/test/java/com/nuvio/tv/SidebarMaterialMathTest.kt'
+      - 'app/src/androidTest/java/com/nuvio/tv/SidebarGpuMaterialTest.kt'
       - 'app/src/main/java/com/nuvio/tv/ui/screens/settings/LayoutHomeSettings.kt'
       - 'app/src/androidTest/java/com/nuvio/tv/SidebarGlRendererTest.kt'
 
@@ -57,7 +60,7 @@ jobs:
           fi
 
       - name: Configure official Nuvio Cloud client defaults
-        if: github.ref == 'refs/heads/apple-tv-gl-material-v3'
+        if: github.ref == 'refs/heads/apple-tv-gpu-material'
         env:
           # Public client configuration published by NuvioMedia/self-host.
           CLOUD_URL: 'https://api.nuvio.tv'
@@ -116,30 +119,30 @@ jobs:
           python3 native/usenet/scripts/check_prebuilts.py
 
       - name: Test updater and Usenet and build fullDebug APK
-        run: ./gradlew :app:testFullDebugUnitTest --tests 'com.nuvio.tv.updater.*' --tests '*Usenet*' --tests '*Newznab*' --tests '*NntpProvider*' --tests '*UnplayableReleases*' --tests '*StreamFallbackSession*' --tests '*StreamAutoPlaySelector*' --tests '*StreamRepositoryPluginIsolation*' --tests '*PlayerPlayPauseTest' --tests '*PlayerStartupPlaybackPolicyTest' :app:assembleFullDebug :app:assembleFullDebugAndroidTest --stacktrace
+        run: ./gradlew :app:testFullDebugUnitTest --tests 'com.nuvio.tv.updater.*' --tests '*Usenet*' --tests '*Newznab*' --tests '*NntpProvider*' --tests '*UnplayableReleases*' --tests '*StreamFallbackSession*' --tests '*StreamAutoPlaySelector*' --tests '*StreamRepositoryPluginIsolation*' --tests '*PlayerPlayPauseTest' --tests '*PlayerStartupPlaybackPolicyTest' --tests '*SidebarMaterialMathTest' :app:assembleFullDebug :app:assembleFullDebugAndroidTest --stacktrace
 
-      - name: Stage identifiable glass OpenGL APK
+      - name: Stage identifiable GPU material APK
         run: |
           mkdir -p "$RUNNER_TEMP/glass-preview"
-          cp app/build/outputs/apk/full/debug/app-full-universal-debug.apk "$RUNNER_TEMP/glass-preview/nuvio-glass-material-v3-cloud-debug.apk"
+          cp app/build/outputs/apk/full/debug/app-full-universal-debug.apk "$RUNNER_TEMP/glass-preview/nuvio-gpu-material-cloud-debug.apk"
 
       - name: Upload fullDebug APK
         uses: actions/upload-artifact@v7
         with:
-          path: ${{ runner.temp }}/glass-preview/nuvio-glass-material-v3-cloud-debug.apk
+          path: ${{ runner.temp }}/glass-preview/nuvio-gpu-material-cloud-debug.apk
           archive: false
           if-no-files-found: error
           retention-days: 7
 
       - name: Enable KVM for Android 8 emulator
-        if: github.ref == 'refs/heads/apple-tv-gl-material-v3'
+        if: github.ref == 'refs/heads/apple-tv-gpu-material'
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
 
-      - name: Run GLES material instrumentation on Android 8
-        if: github.ref == 'refs/heads/apple-tv-gl-material-v3'
+      - name: Run safe fallback instrumentation on Android 8
+        if: github.ref == 'refs/heads/apple-tv-gpu-material'
         timeout-minutes: 25
         uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -148,4 +151,16 @@ jobs:
           arch: x86
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
           disable-animations: true
-          script: ./gradlew :app:connectedFullDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.nuvio.tv.SidebarGlRendererTest --stacktrace
+          script: ./gradlew :app:connectedFullDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.nuvio.tv.SidebarGpuMaterialTest --stacktrace
+
+      - name: Run GPU material instrumentation on Android 13
+        if: github.ref == 'refs/heads/apple-tv-gpu-material'
+        timeout-minutes: 25
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 33
+          target: google_apis
+          arch: x86_64
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+          disable-animations: true
+          script: ./gradlew :app:connectedFullDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.nuvio.tv.SidebarGpuMaterialTest --stacktrace
