@@ -487,6 +487,10 @@ internal fun SidebarProfilePicker(
 ) {
     val align = if (LocalLayoutDirection.current == LayoutDirection.Rtl) TextAlign.Right else TextAlign.Left
     val initialId = profiles.firstOrNull { it.id == activeId }?.id ?: profiles.firstOrNull()?.id
+    val backRequester = remember { FocusRequester() }
+    val profileRequesters = remember(profiles.map { it.id }, initialId, focusRequester) {
+        profiles.associate { it.id to if (it.id == initialId) focusRequester else FocusRequester() }
+    }
     Column(
         Modifier.fillMaxSize()
             .graphicsLayer { alpha = opacity.coerceIn(0f, 1f) }
@@ -497,8 +501,15 @@ internal fun SidebarProfilePicker(
         Card(
             onClick = onBack,
             modifier = Modifier.fillMaxWidth().height((58 * referenceScale).dp)
+                .focusRequester(backRequester)
                 .onFocusChanged { backFocused = it.hasFocus }
-                .focusProperties { canFocus = enabled },
+                .focusProperties {
+                    canFocus = enabled
+                    up = FocusRequester.Cancel
+                    down = profiles.firstOrNull()?.let { profileRequesters[it.id] } ?: FocusRequester.Cancel
+                    left = FocusRequester.Cancel
+                    right = FocusRequester.Cancel
+                },
             colors = CardDefaults.colors(containerColor = Color.Transparent, focusedContainerColor = GlassFocusedColor),
             scale = CardDefaults.scale(focusedScale = 1f, pressedScale = 1f),
             shape = CardDefaults.shape(shape = RoundedCornerShape(50))
@@ -509,16 +520,22 @@ internal fun SidebarProfilePicker(
                     fontSize = (24 * referenceScale).sp, fontWeight = FontWeight.Medium, maxLines = 1)
             }
         }
-        profiles.forEach { profile ->
+        profiles.forEachIndexed { index, profile ->
             key(profile.id) {
                 var focused by remember { mutableStateOf(false) }
                 val bg = if (focused) GlassFocusedColor else if (profile.id == activeId) GlassSelectedColor else Color.Transparent
                 Card(
                     onClick = { if (enabled && !switching) onChoose(profile.id) },
                     modifier = Modifier.fillMaxWidth().height((66 * referenceScale).dp)
-                        .then(if (profile.id == initialId) Modifier.focusRequester(focusRequester) else Modifier)
+                        .focusRequester(profileRequesters.getValue(profile.id))
                         .onFocusChanged { focused = it.hasFocus }
-                        .focusProperties { canFocus = enabled },
+                        .focusProperties {
+                            canFocus = enabled
+                            up = profiles.getOrNull(index - 1)?.let { profileRequesters[it.id] } ?: backRequester
+                            down = profiles.getOrNull(index + 1)?.let { profileRequesters[it.id] } ?: FocusRequester.Cancel
+                            left = FocusRequester.Cancel
+                            right = FocusRequester.Cancel
+                        },
                     colors = CardDefaults.colors(containerColor = Color.Transparent, focusedContainerColor = Color.Transparent, pressedContainerColor = Color.Transparent),
                     border = CardDefaults.border(border = androidx.tv.material3.Border.None, focusedBorder = androidx.tv.material3.Border.None),
                     shape = CardDefaults.shape(shape = RoundedCornerShape(50)),
