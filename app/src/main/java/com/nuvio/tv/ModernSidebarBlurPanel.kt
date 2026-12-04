@@ -510,12 +510,7 @@ internal fun SidebarProfilePicker(
                         )
                         val previous = if (column == 1) requesters[index - 1] else FocusRequester.Cancel
                         val next = if (column == 0 && index + 1 < entries.size) requesters[index + 1] else FocusRequester.Cancel
-                        Card(
-                            onClick = {
-                                if (enabled && !switching) {
-                                    if (profile == null) onAddProfile() else onChoose(profile.id)
-                                }
-                            },
+                        Box(
                             modifier = Modifier.width((160 * referenceScale).dp).height((200 * referenceScale).dp)
                                 .focusRequester(requesters[index])
                                 .onFocusChanged { focused = it.hasFocus }
@@ -525,11 +520,10 @@ internal fun SidebarProfilePicker(
                                     right = if (rtl) previous else next
                                     up = requesters.getOrNull(index - 2) ?: FocusRequester.Cancel
                                     down = requesters.getOrNull(index + 2) ?: FocusRequester.Cancel
-                                },
-                            colors = CardDefaults.colors(containerColor = Color.Transparent, focusedContainerColor = Color.Transparent, pressedContainerColor = Color.Transparent),
-                            border = CardDefaults.border(border = androidx.tv.material3.Border.None, focusedBorder = androidx.tv.material3.Border.None),
-                            shape = CardDefaults.shape(shape = RoundedCornerShape(0.dp)),
-                            scale = CardDefaults.scale(focusedScale = 1f, pressedScale = 1f)
+                                }
+                                .clickable(enabled = enabled && !switching) {
+                                    if (profile == null) onAddProfile() else onChoose(profile.id)
+                                }
                         ) {
                             Column(
                                 Modifier.fillMaxSize().graphicsLayer { alpha = opacity.coerceIn(0f, 1f) }
