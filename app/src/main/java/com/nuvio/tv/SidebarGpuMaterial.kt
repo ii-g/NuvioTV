@@ -7,6 +7,9 @@ import android.graphics.Shader
 import android.os.Build
 import androidx.annotation.RequiresApi
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.State
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -97,20 +100,37 @@ internal class SidebarGpuMaterial(
     private var finalSize by mutableStateOf(IntSize.Zero)
     private var sizes = emptyList<IntSize>()
     private var failed by mutableStateOf(false)
+    internal var pyramidRecordCount = 0
+        private set
+    private var sourceRecorded = false
 
-    fun sourceModifier(): Modifier = Modifier
+    fun sourceModifier(active: State<Boolean>): Modifier = Modifier
         .onGloballyPositioned { sourceCoordinates = it }
         .drawWithContent {
+            if (!active.value) {
+                if (sourceRecorded) {
+                    // Drop content references while idle; keep reusable GPU node objects.
+                    sourceLayer.record(size = IntSize(1, 1)) { }
+                    sourceRecorded = false
+                    finalLayer = null
+                }
+                drawContent()
+                return@drawWithContent
+            }
             if (failed || !drawContext.canvas.nativeCanvas.isHardwareAccelerated ||
                 size.width <= 0f || size.height <= 0f) {
                 drawContent()
                 return@drawWithContent
             }
             val dimensions = IntSize(size.width.roundToInt(), size.height.roundToInt())
-            sourceLayer.record { this@drawWithContent.drawContent() }
+            sidebarTrace("Sidebar/sourceRecord") {
+                sourceLayer.record { this@drawWithContent.drawContent() }
+            }
+            sourceRecorded = true
             drawLayer(sourceLayer)
             try {
                 if (sourceSize != dimensions || sizes.isEmpty()) {
+                    sidebarTrace("Sidebar/buildPyramid") {
                     sourceSize = dimensions
                     sizes = SidebarMaterialMath.sizes(dimensions.width, dimensions.height, radius)
                     if (sizes.isEmpty()) return@drawWithContent
@@ -118,9 +138,8 @@ internal class SidebarGpuMaterial(
                     // Keep all downsampling targets free of effects. The final
                     // blur runs in a dedicated, untransformed reduced-size node.
                     blurredLayer.renderEffect = SidebarGpuEffects.positionStableBlur()
-                }
-                // Reuse the display lists and native layers. Only active menu draws
-                // trigger processing; nothing is scheduled during startup or idle.
+                // The display lists reference child nodes, not copied pixels. Record
+                // their fixed geometry once per source size, not on every draw.
                 var input = sourceLayer
                 var inputSize = dimensions
                 sizes.forEachIndexed { index, outputSize ->
@@ -145,6 +164,9 @@ internal class SidebarGpuMaterial(
                     drawLayer(reducedInput)
                 }
                 finalSize = inputSize
+                pyramidRecordCount++
+                }
+                }
                 finalLayer = blurredLayer
             } catch (error: RuntimeException) {
                 // Keep the ordinary content and the solid panel if a vendor backend fails.
@@ -177,6 +199,7 @@ internal class SidebarGpuMaterial(
             panel.renderEffect = materialEffect
             panel.clip = true
             panel.compositingStrategy = CompositingStrategy.Offscreen
+            sidebarTrace("Sidebar/panelRecord") {
             panel.record(size = panelSize) {
                 drawRect(Color.Black)
                 clipRect(0f, 0f, panelSize.width.toFloat(), panelSize.height.toFloat()) {
@@ -187,6 +210,7 @@ internal class SidebarGpuMaterial(
                         }
                     }
                 }
+            }
             }
             drawLayer(panel)
         } catch (error: RuntimeException) {
@@ -199,7 +223,10 @@ internal class SidebarGpuMaterial(
 
 @Composable
 internal fun rememberSidebarGpuMaterial(active: Boolean, radiusPx: Float): SidebarGpuMaterial? {
-    if (!active || Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return null
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return null
+    var initialized by remember { mutableStateOf(false) }
+    if (active && !initialized) SideEffect { initialized = true }
+    if (!active && !initialized) return null
     val source = rememberGraphicsLayer()
     val levels = listOf(rememberGraphicsLayer(), rememberGraphicsLayer(), rememberGraphicsLayer(),
         rememberGraphicsLayer(), rememberGraphicsLayer(), rememberGraphicsLayer(), rememberGraphicsLayer(),
@@ -210,6 +237,13 @@ internal fun rememberSidebarGpuMaterial(active: Boolean, radiusPx: Float): Sideb
             .onFailure { android.util.Log.w("NuvioSidebarGPU", "Unable to initialize material", it) }
             .getOrNull()
     }
+}
+
+// Stable modifier identity; idle draws bypass all material work.
+@Composable
+internal fun Modifier.sidebarGpuSource(engine: SidebarGpuMaterial?, active: Boolean): Modifier {
+    val enabled = rememberUpdatedState(active)
+    return this.then(remember(engine) { engine?.sourceModifier(enabled) ?: Modifier })
 }
 
 @Composable
