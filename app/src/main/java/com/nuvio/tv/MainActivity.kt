@@ -1552,10 +1552,19 @@ open class MainActivity : ComponentActivity() {
             TrackingRefreshIntent.AUTOMATIC
         }
         // Do not overlap foreground refreshes on quick pause/resume.
-        val previousRefresh = foregroundTrackingRefresh
-        foregroundTrackingRefresh = lifecycleScope.launch(Dispatchers.IO) {
-            previousRefresh?.join()
-            trackingProgressRefreshCoordinator.refreshConnected(refreshIntent)
+        if (foregroundTrackingRefresh?.isActive != true) {
+            foregroundTrackingRefresh = lifecycleScope.launch(Dispatchers.IO) {
+                val started = android.os.SystemClock.elapsedRealtime()
+                val asyncTrace = BuildConfig.IS_DEBUG_BUILD && android.os.Build.VERSION.SDK_INT >= 29
+                if (asyncTrace) android.os.Trace.beginAsyncSection("Startup/trackingRefresh", 1)
+                try {
+                    trackingProgressRefreshCoordinator.refreshConnected(refreshIntent)
+                } finally {
+                    if (asyncTrace) android.os.Trace.endAsyncSection("Startup/trackingRefresh", 1)
+                    if (BuildConfig.IS_DEBUG_BUILD) Log.i("NuvioSidebarPerf",
+                        "trackingRefreshMs=${android.os.SystemClock.elapsedRealtime() - started}")
+                }
+            }
         }
     }
 
