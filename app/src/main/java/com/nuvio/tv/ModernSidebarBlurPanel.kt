@@ -223,17 +223,18 @@ internal fun SidebarCompactContent(
     pivotX: Float,
     pivotY: Float,
     modifier: Modifier = Modifier,
+    static: Boolean = false,
     onExpand: () -> Unit
 ) {
     Row(
         modifier = modifier
             .height((60 * referenceScale).dp)
-            .graphicsLayer {
+            .then(if (static) Modifier else Modifier.graphicsLayer {
                 alpha = opacity.coerceIn(0f, 1f)
                 scaleX = scale
                 scaleY = scale
                 transformOrigin = TransformOrigin(pivotX, pivotY)
-            }
+            })
             .focusProperties { canFocus = false }
             .clickable(enabled = opacity > 0.95f, onClick = onExpand)
             .padding(start = (5 * referenceScale).dp, end = (24 * referenceScale).dp),
@@ -260,9 +261,9 @@ internal fun SidebarCompactContent(
             fontWeight = FontWeight.Bold,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f).graphicsLayer {
+            modifier = Modifier.weight(1f).then(if (static) Modifier else Modifier.graphicsLayer {
                 alpha = contentFade.coerceIn(0f, 1f)
-            }
+            })
         )
     }
 }
