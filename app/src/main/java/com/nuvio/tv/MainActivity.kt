@@ -1340,13 +1340,13 @@ open class MainActivity : ComponentActivity() {
                                         activeProfileName = activeProfile?.name ?: "",
                                         activeProfileColorHex = activeProfile?.avatarColorHex ?: "#1E88E5",
                                         activeProfileAvatarImageUrl = activeProfileAvatarImageUrl,
-                                        showProfileSelector = profiles.size > 1,
+                                        showProfileSelector = profiles.isNotEmpty(),
                                         profileChoices = inlineProfiles,
                                         activeProfileId = activeProfileId,
                                         profileSwitchBusy = inlineSwitchBusy,
                                         profilePinVisible = inlinePinTarget != null,
                                         onProfileChoose = onInlineProfileChoose,
-                                        onAddProfile = handleSwitchProfile,
+                                        onAddProfile = { navController.navigate(Screen.ManageProfiles.route) },
                                         onNavigate = { optimisticRoute = it },
                                         onExitApp = handleExitApp
                                     )
@@ -2204,7 +2204,7 @@ private fun ModernSidebarScaffold(
     // progress values. Compose preserves velocity when the target reverses.
     val textMeasurer = rememberTextMeasurer()
     val density = LocalDensity.current
-    val compactItem = if (showProfilePicker) profilePillItem else selectedDrawerItem
+    val compactItem = if (showProfilePicker || profilePickerProgress > 0.005f) profilePillItem else selectedDrawerItem
     val compactWidth = remember(textMeasurer, density, compactItem.label, glassUnit) {
         val labelPx = textMeasurer.measure(
             text = AnnotatedString(compactItem.label),
@@ -2571,7 +2571,7 @@ private fun ModernSidebarScaffold(
                         if (direction != null) {
                             val moved = focusManager.moveFocus(direction)
                             if (!moved && !profileSwitchBusy && !profilePinVisible &&
-                                (event.key == Key.DirectionUp || event.key == if (isRtl) Key.DirectionLeft else Key.DirectionRight)) {
+                                (event.key == Key.DirectionUp || event.key == (if (isRtl) Key.DirectionLeft else Key.DirectionRight))) {
                                 showProfilePicker = false
                                 isSidebarExpanded = true
                                 pendingSidebarFocusRequest = true
@@ -2594,7 +2594,10 @@ private fun ModernSidebarScaffold(
                             pendingContentFocusTransfer = true
                         } else onProfileChoose(id)
                     },
-                    onAddProfile = onAddProfile
+                    onAddProfile = {
+                        showProfilePicker = false
+                        onAddProfile()
+                    }
                 )
             }
         }
