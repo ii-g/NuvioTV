@@ -94,6 +94,7 @@ internal class SidebarGlassEngine(private val layer: GraphicsLayer) {
             Thread(task, "NuvioSidebarGL")
         }.asCoroutineDispatcher()
         var renderer: SidebarGlRenderer? = null
+        var reportedFirstFrame = false
         failed = false
         try {
             while (kotlin.coroutines.coroutineContext.isActive) {
@@ -123,6 +124,10 @@ internal class SidebarGlassEngine(private val layer: GraphicsLayer) {
                             if (upload !== scaled) upload.recycle()
                             if (scaled !== snapshot) scaled.recycle()
                         }
+                    }
+                    if (!reportedFirstFrame && results.isNotEmpty()) {
+                        Log.i("NuvioSidebarGL", "Optical material active: continuous multi-pass blur")
+                        reportedFirstFrame = true
                     }
                     for ((compact, image) in results) {
                         if (compact && compactTarget?.isAttached == true) compactFrame = image
