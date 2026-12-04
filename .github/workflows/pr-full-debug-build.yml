@@ -5,6 +5,12 @@ on:
     types: [opened, synchronize, reopened, ready_for_review]
     branches: [dev]
   workflow_dispatch:
+  push:
+    branches: [apple-tv-sidebar-v3]
+    paths:
+      - '.github/workflows/pr-full-debug-build.yml'
+      - 'app/src/main/java/com/nuvio/tv/MainActivity.kt'
+      - 'app/src/main/java/com/nuvio/tv/ModernSidebarBlurPanel.kt'
 
 permissions:
   contents: read
@@ -75,10 +81,15 @@ jobs:
       - name: Test updater and Usenet and build fullDebug APK
         run: ./gradlew :app:testFullDebugUnitTest --tests 'com.nuvio.tv.updater.*' --tests '*Usenet*' --tests '*Newznab*' --tests '*NntpProvider*' --tests '*UnplayableReleases*' --tests '*StreamFallbackSession*' --tests '*StreamAutoPlaySelector*' --tests '*StreamRepositoryPluginIsolation*' --tests '*PlayerPlayPauseTest' --tests '*PlayerStartupPlaybackPolicyTest' :app:assembleFullDebug --stacktrace
 
+      - name: Stage identifiable glass V3 APK
+        run: |
+          mkdir -p "$RUNNER_TEMP/glass-preview"
+          cp app/build/outputs/apk/full/debug/app-full-universal-debug.apk "$RUNNER_TEMP/glass-preview/nuvio-glass-v3-debug.apk"
+
       - name: Upload fullDebug APK
         uses: actions/upload-artifact@v7
         with:
-          path: app/build/outputs/apk/full/debug/app-full-universal-debug.apk
+          path: ${{ runner.temp }}/glass-preview/nuvio-glass-v3-debug.apk
           archive: false
           if-no-files-found: error
           retention-days: 7
