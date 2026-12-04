@@ -2309,6 +2309,7 @@ private fun ModernSidebarScaffold(
                         selectedDrawerRoute = selectedDrawerRoute,
                         keepSidebarFocusDuringCollapse = keepSidebarFocusDuringCollapse,
                         sidebarExpandProgress = sidebarExpandProgress,
+                        listScale = (glassWidth.value / (358f * glassUnit)).coerceIn(0.1f, 1f),
                         referenceScale = glassUnit,
                         drawerItemFocusRequesters = drawerItemFocusRequesters,
                         onDrawerItemFocused = { focusedDrawerIndex = it },
