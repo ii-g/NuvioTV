@@ -50,6 +50,12 @@ class SidebarGpuMaterialTest {
         compose.waitForIdle()
     }
 
+    @Test @SdkSuppress(minSdkVersion = 33)
+    fun customShadersCompileWithoutPlatformFallback() {
+        assertNotNull(SidebarGpuEffects.referenceBlur(androidx.compose.ui.unit.IntSize(49,28)))
+        assertNotNull(SidebarGpuEffects.referenceMaterial())
+    }
+
     @Test @SdkSuppress(minSdkVersion = 31)
     fun materialFollowsTwoPanelsAndPreservesNeutralGray() {
         compose.setContent {
