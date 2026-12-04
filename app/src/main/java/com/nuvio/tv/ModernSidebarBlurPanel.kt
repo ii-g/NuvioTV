@@ -122,6 +122,7 @@ internal fun ModernSidebarBlurPanel(
     selectedDrawerRoute: String?,
     keepSidebarFocusDuringCollapse: Boolean,
     sidebarExpandProgress: Float,
+    listScale: Float,
     referenceScale: Float,
     drawerItemFocusRequesters: Map<String, FocusRequester>,
     onDrawerItemFocused: (Int) -> Unit,
@@ -182,14 +183,14 @@ internal fun ModernSidebarBlurPanel(
         }
         drawerItems.forEachIndexed { index, item ->
             key(item.route) {
-                val rowY = 136f + index * 76f
+                val rowY = 82f + (54f + index * 76f) * listScale
                 val highlighted = focusedRoute == item.route ||
                     (focusedRoute == null && !profileFocused && selectedDrawerRoute == item.route)
                 GlassNavigationItem(
                     label = item.label,
                     iconRes = item.iconRes,
                     icon = item.icon,
-                    referenceScale = referenceScale,
+                    referenceScale = referenceScale * listScale,
                     selected = selectedDrawerRoute == item.route,
                     highlighted = highlighted,
                     focusEnabled = focusEnabled,
@@ -205,8 +206,8 @@ internal fun ModernSidebarBlurPanel(
                     modifier = Modifier
                         .align(Alignment.TopStart)
                         .wrapContentSize(Alignment.TopStart, unbounded = true)
-                        .offset(x = ((if (highlighted) 11f else 19f) * referenceScale).dp, y = (rowY * referenceScale).dp)
-                        .width(((if (highlighted) 336f else 320f) * referenceScale).dp)
+                        .offset(x = ((if (highlighted) 11f else 19f) * referenceScale * listScale).dp, y = (rowY * referenceScale).dp)
+                        .width(((if (highlighted) 336f else 320f) * referenceScale * listScale).dp)
                         .graphicsLayer { alpha = reveal }
                         .focusRequester(drawerItemFocusRequesters.getValue(item.route))
                 )
