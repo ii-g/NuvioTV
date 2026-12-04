@@ -2173,7 +2173,6 @@ private fun ModernSidebarScaffold(
         sidebarCollapsePending = true
     }
 
-    val sidebarHazeState = remember { HazeState() }
     val profilePickerProgress by animateFloatAsState(
         targetValue = if (showProfilePicker) 1f else 0f,
         animationSpec = if (showProfilePicker) spring(dampingRatio = 0.919f, stiffness = 185f, visibilityThreshold = 0.005f)
@@ -2253,11 +2252,15 @@ private fun ModernSidebarScaffold(
     val sidebarBlocksContentKeys by remember { derivedStateOf { sidebarExpandProgress > 0.2f } }
     val showGlass = showSidebar && (isSidebarExpanded || backgroundOpacity > 0.001f ||
         sidebarExpandProgress > 0.001f || pillOpacity > 0.001f || target == GlassMenuState.Pill)
-    // Never record or read back a full-screen image for the compact pill.
-    // Use the OS backdrop effect only when an expanded surface is requested.
-    val shouldApplySidebarHaze = modernSidebarBlurEnabled && showSidebar && !profilePinVisible &&
-        (isSidebarExpanded || showProfilePicker || transition.isRunning || profilePickerProgress > 0.005f) &&
-        android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S
+    // No graphics material resources are created at launch or for the idle pill.
+    // Keep the backend alive only through the opening/closing surfaces.
+    val gpuMaterialActive = modernSidebarBlurEnabled && showSidebar && !profilePinVisible &&
+        (isSidebarExpanded || showProfilePicker || sidebarExpandProgress > 0.005f ||
+            profilePickerProgress > 0.005f)
+    val gpuMaterial = rememberSidebarGpuMaterial(
+        active = gpuMaterialActive,
+        radiusPx = with(density) { (SidebarMaterialMath.REFERENCE_RADIUS * glassUnit).dp.toPx() }
+    )
 
 
     LaunchedEffect(isSidebarExpanded, sidebarCollapsePending, pendingContentFocusTransfer, showSidebar) {
@@ -2310,10 +2313,7 @@ private fun ModernSidebarScaffold(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .then(
-                    if (shouldApplySidebarHaze) Modifier.hazeSource(state = sidebarHazeState)
-                    else Modifier
-                )
+                .then(gpuMaterial?.sourceModifier() ?: Modifier)
                 .onPreviewKeyEvent { keyEvent ->
                     // Long-press Back on a root route directly opens the sidebar,
                     // bypassing the "scroll row to start" BackHandler in home content.
@@ -2424,7 +2424,7 @@ private fun ModernSidebarScaffold(
                                 scaleY = visualScale
                                 transformOrigin = TransformOrigin.Center
                             }
-                            .sidebarGlassSurface(glassShape, glassUnit, shouldApplySidebarHaze, sidebarHazeState)
+                            .sidebarGlassSurface(glassShape, glassUnit, gpuMaterial)
                     )
                     Box(
                         modifier = Modifier.fillMaxSize().clip(glassShape)
@@ -2558,7 +2558,7 @@ private fun ModernSidebarScaffold(
                         scaleY = scaleX
                         transformOrigin = TransformOrigin(if (isRtl) 1f else 0f, 0f)
                     }
-                    .sidebarGlassSurface(gridShape, glassUnit, shouldApplySidebarHaze, sidebarHazeState)
+                    .sidebarGlassSurface(gridShape, glassUnit, gpuMaterial)
                     .onPreviewKeyEvent { event ->
                         if (event.type != KeyEventType.KeyDown || !showProfilePicker) return@onPreviewKeyEvent false
                         val direction = when (event.key) {
