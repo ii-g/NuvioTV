@@ -73,9 +73,17 @@ internal class SidebarGlRenderer : AutoCloseable {
         glActiveTexture(GL_TEXTURE0)
         bindTexture(textures[0])
         GLUtils.texImage2D(GL_TEXTURE_2D, 0, bitmap, 0)
-        val step = width * 0.0075f
-        blur(textures[0], textures[1], step / width, 0f)
-        blur(textures[1], textures[2], 0f, step / height)
+        // Begin with adjacent texels so wide taps never create duplicate text silhouettes.
+        // Increasing the radius only after the previous pass has removed high frequencies
+        // approximates a continuous, broad Gaussian with inexpensive five-tap shaders.
+        val scale = width / 640f
+        var input = textures[0]
+        for (radius in floatArrayOf(1f, 2f, 4f, 8f)) {
+            val step = (radius * scale).coerceAtLeast(1f)
+            blur(input, textures[1], step / width, 0f)
+            blur(textures[1], textures[2], 0f, step / height)
+            input = textures[2]
+        }
         check(glGetError() == GL_NO_ERROR) { "GL backdrop pass failed" }
     }
 
@@ -86,7 +94,6 @@ internal class SidebarGlRenderer : AutoCloseable {
         target(textures[3], outW, outH)
         use(lensProgram)
         textureUniform(lensProgram, "uBlur", 0, textures[2])
-        textureUniform(lensProgram, "uRaw", 1, textures[0])
         glUniform4f(glGetUniformLocation(lensProgram, "uRect"), x, y, w, h)
         glUniform2f(glGetUniformLocation(lensProgram, "uSize"), outW.toFloat(), outH.toFloat())
         glUniform2f(glGetUniformLocation(lensProgram, "uFrame"), width.toFloat(), height.toFloat())
@@ -231,7 +238,6 @@ internal class SidebarGlRenderer : AutoCloseable {
         const val LENS = """
             precision mediump float;
             uniform sampler2D uBlur;
-            uniform sampler2D uRaw;
             uniform vec4 uRect;
             uniform vec2 uSize;
             uniform vec2 uFrame;
@@ -250,12 +256,11 @@ internal class SidebarGlRenderer : AutoCloseable {
                 n /= max(length(n), 0.001);
                 float bevel = 1.0 - smoothstep(0.0, max(2.0,uRadius * 0.65), -d);
                 vec2 uv = uRect.xy + vUv * uRect.zw;
-                vec2 bent = clamp(uv - n * bevel * bevel * (uRadius * 0.35) / uFrame,
+                vec2 bent = clamp(uv - n * bevel * bevel * (uRadius * 0.20) / uFrame,
                                   vec2(0.0), vec2(1.0));
-                vec3 blurred = texture2D(uBlur, bent).rgb;
-                vec3 raw = texture2D(uRaw, bent).rgb;
-                vec3 col = mix(blurred, raw, bevel * 0.18);
-                float glint = pow(bevel, 4.0) * (0.04 + 0.08 * max(0.0, dot(n, vec2(-0.6,-0.8))));
+                // Refract the frosted image only. Never mix readable raw content back in.
+                vec3 col = texture2D(uBlur, bent).rgb;
+                float glint = pow(bevel, 4.0) * (0.012 + 0.025 * max(0.0, dot(n, vec2(-0.6,-0.8))));
                 gl_FragColor = vec4(clamp(col + glint, 0.0, 1.0), 1.0);
             }
         """
