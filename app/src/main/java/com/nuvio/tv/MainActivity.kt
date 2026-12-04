@@ -907,7 +907,7 @@ open class MainActivity : ComponentActivity() {
                     val sidebarCollapsed = mainUiPrefs.sidebarCollapsed
                     val modernSidebarEnabled = mainUiPrefs.modernSidebarEnabled
                     val modernSidebarBlurEnabled =
-                        mainUiPrefs.modernSidebarBlurPref && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S
+                        mainUiPrefs.modernSidebarBlurPref && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O
                     val hideBuiltInHeadersForFloatingPill = modernSidebarEnabled && !sidebarCollapsed
 
                     val startDestination = when {
@@ -2051,7 +2051,8 @@ private fun ModernSidebarScaffold(
         animationSpec = tween(durationMillis = if (isSidebarExpanded) 280 else 200, easing = animationEasing),
         label = "sidebarSurfaceAlpha"
     )
-    val shouldApplySidebarHaze = showSidebar && modernSidebarBlurEnabled
+    val shouldApplySidebarHaze = showSidebar && modernSidebarBlurEnabled &&
+        android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S
     val sidebarTransition = updateTransition(
         targetState = isSidebarExpanded,
         label = "sidebarTransition"
@@ -2076,6 +2077,9 @@ private fun ModernSidebarScaffold(
     val sidebarBlocksContentKeys by remember { derivedStateOf { sidebarExpandProgress > 0.2f } }
     val sidebarShowExpandedPanel by remember { derivedStateOf { sidebarExpandProgress > 0.01f } }
     val sidebarShowCollapsedPill by remember { derivedStateOf { sidebarExpandProgress < 0.98f } }
+    val useOpticalGlass = modernSidebarBlurEnabled && showSidebar &&
+        (isSidebarExpanded || sidebarShowExpandedPanel || (!sidebarCollapsed && selectedDrawerRoute != Screen.Search.route))
+    val opticalGlassEngine = rememberSidebarGlassEngine(useOpticalGlass)
 
     val sidebarIconScale = 1f
     val sidebarBloomScale = 1f
@@ -2136,6 +2140,7 @@ private fun ModernSidebarScaffold(
                     if (shouldApplySidebarHaze) Modifier.hazeSource(state = sidebarHazeState)
                     else Modifier
                 )
+                .then(if (useOpticalGlass) opticalGlassEngine.sourceModifier() else Modifier)
                 .onPreviewKeyEvent { keyEvent ->
                     // Long-press Back on a root route directly opens the sidebar,
                     // bypassing the "scroll row to start" BackHandler in home content.
@@ -2293,6 +2298,7 @@ private fun ModernSidebarScaffold(
                         sidebarExpandProgress = sidebarExpandProgress,
                         blurEnabled = modernSidebarBlurEnabled,
                         sidebarHazeState = sidebarHazeState,
+                        opticalEngine = opticalGlassEngine,
                         panelShape = panelShape,
                         referenceScale = glassUnit,
                         drawerItemFocusRequesters = drawerItemFocusRequesters,
@@ -2331,7 +2337,8 @@ private fun ModernSidebarScaffold(
                     referenceScale = glassUnit,
                     iconOnly = isFloatingPillIconOnly && !keepFloatingPillExpanded,
                     blurEnabled = modernSidebarBlurEnabled,
-                    hazeState = if (modernSidebarBlurEnabled) sidebarHazeState else null,
+                    hazeState = if (shouldApplySidebarHaze) sidebarHazeState else null,
+                    opticalEngine = opticalGlassEngine,
                     modifier = Modifier
                         .align(Alignment.TopStart)
                         .padding(start = (59 * glassUnit).dp, top = (59 * glassUnit).dp)
@@ -2363,6 +2370,7 @@ private fun CollapsedSidebarPill(
     iconOnly: Boolean,
     blurEnabled: Boolean,
     hazeState: HazeState? = null,
+    opticalEngine: SidebarGlassEngine,
     modifier: Modifier = Modifier,
     onExpand: () -> Unit
 ) {
@@ -2380,7 +2388,7 @@ private fun CollapsedSidebarPill(
                 contentDescription = label
             }
             .height((60 * referenceScale).dp)
-            .sidebarGlassSurface(pillShape, referenceScale, blurEnabled, hazeState, compact = true)
+            .sidebarGlassSurface(pillShape, referenceScale, blurEnabled, hazeState, opticalEngine, compact = true)
             .padding(horizontal = inset),
         verticalAlignment = Alignment.CenterVertically
     ) {
