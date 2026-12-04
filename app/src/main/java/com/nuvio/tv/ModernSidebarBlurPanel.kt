@@ -50,6 +50,7 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -74,6 +75,9 @@ import kotlinx.coroutines.delay
 private val GlassFocusedColor = Color.White.copy(alpha = 0.90f)
 private val GlassFocusedInk = Color.Black
 private val GlassIdleInk = Color.White.copy(alpha = 0.80f)
+private val GlassSelectedColor = Color.White.copy(alpha = 0.19f)
+
+internal data class SidebarProfileChoice(val id: Int, val name: String, val colorHex: String, val avatarUrl: String?)
 
 // Shared material: experimental GLES optical backdrop, with Haze/solid fallback.
 @Composable
@@ -84,8 +88,8 @@ internal fun Modifier.sidebarGlassSurface(
     hazeState: HazeState?,
     opticalEngine: SidebarGlassEngine
 ): Modifier {
-    val useOptical = blurEnabled && opticalEngine.frame != null && opticalEngine.currentRegion() != null && !opticalEngine.failed
-    val useHaze = blurEnabled && !useOptical && hazeState != null &&
+    val useOptical = blurEnabled && opticalEngine.frame != null && !opticalEngine.failed
+    val useHaze = blurEnabled && opticalEngine.failed && hazeState != null &&
         android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S
     // GLES has already applied the material color transform. Do not darken it twice.
     val tint = remember(useOptical, useHaze) {
@@ -150,9 +154,9 @@ internal fun ModernSidebarBlurPanel(
         Row(
             modifier = Modifier
                 .wrapContentSize(Alignment.TopStart, unbounded = true)
-                .offset(x = ((29f + listOffset) * referenceScale).dp, y = ((20f + listOffset) * referenceScale).dp)
-                .width(((358f * listScale - listOffset - 58f).coerceAtLeast(1f) * referenceScale).dp)
-                .height((50 * referenceScale).dp)
+                .offset(x = ((25f + listOffset) * referenceScale).dp, y = ((22f + listOffset) * referenceScale).dp)
+                .width(((358f * listScale - listOffset - 50f).coerceAtLeast(1f) * referenceScale).dp)
+                .height((60 * referenceScale).dp)
                 .graphicsLayer { alpha = reveal },
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -173,9 +177,9 @@ internal fun ModernSidebarBlurPanel(
                 )
             } else if (activeProfileName.isNotEmpty()) {
                 Row(modifier = Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-                    ProfileAvatarCircle(name = activeProfileName, colorHex = activeProfileColorHex, size = (50 * referenceScale).dp, avatarImageUrl = activeProfileAvatarImageUrl, imageCrossfade = false, modifier = Modifier.graphicsLayer { scaleX = avatarScale; scaleY = avatarScale })
+                    ProfileAvatarCircle(name = activeProfileName, colorHex = activeProfileColorHex, size = (46 * referenceScale).dp, avatarImageUrl = activeProfileAvatarImageUrl, imageCrossfade = false, modifier = Modifier.graphicsLayer { scaleX = avatarScale; scaleY = avatarScale })
                     Spacer(Modifier.width((12 * referenceScale).dp))
-                    Text(text = activeProfileName, color = Color.White.copy(alpha = 0.5f), fontSize = (25 * referenceScale).sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                    Text(text = activeProfileName, color = GlassIdleInk, fontSize = (25 * referenceScale).sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = if (startPivot == 1f) TextAlign.Right else TextAlign.Left, modifier = Modifier.weight(1f))
                 }
             } else {
                 Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
@@ -187,7 +191,7 @@ internal fun ModernSidebarBlurPanel(
                 }
             }
             Spacer(Modifier.width((10 * referenceScale).dp))
-            SidebarClock(referenceScale)
+            if (!profileFocused) SidebarClock(referenceScale)
         }
         drawerItems.forEachIndexed { index, item ->
             key(item.route) {
@@ -319,8 +323,12 @@ private fun GlassNavigationItem(
 ) {
     val shape = RoundedCornerShape(50)
     var hasRowFocus by remember { mutableStateOf(false) }
-    val active = highlighted || hasRowFocus
-    val rowBackground = if (active) GlassFocusedColor else Color.Transparent
+    val active = (highlighted || hasRowFocus) && focusEnabled
+    val rowBackground = when {
+        active -> GlassFocusedColor
+        selected -> GlassSelectedColor
+        else -> Color.Transparent
+    }
     val rowInk = if (active) GlassFocusedInk else GlassIdleInk
     val rowDisc = if (active) Color(0xFFD1D1D6) else Color.White.copy(alpha = 0.10f)
     // Use a stable 336-unit focus slot and paint the actual capsule ourselves.
@@ -401,56 +409,138 @@ private fun GlassProfileItem(
     onClick: () -> Unit
 ) {
     var focused by remember { mutableStateOf(false) }
-    val bg by animateColorAsState(
-        targetValue = if (focused) GlassFocusedColor else Color.Transparent,
-        animationSpec = tween(140),
-        label = "glassProfileBackground"
+    val textAlignment = if (LocalLayoutDirection.current == LayoutDirection.Rtl) TextAlign.Right else TextAlign.Left
+    val ring by animateColorAsState(
+        targetValue = if (focused) Color.White else Color.Transparent,
+        animationSpec = tween(100),
+        label = "glassAvatarRing"
     )
-    val ink = if (focused) GlassFocusedInk else GlassIdleInk
     Card(
         onClick = onClick,
-        modifier = modifier
-            .height((50 * referenceScale).dp)
+        modifier = modifier.height((60 * referenceScale).dp)
             .onFocusChanged {
                 focused = it.hasFocus
                 onFocusChanged(it.hasFocus)
             }
             .focusProperties { canFocus = focusEnabled },
-        colors = CardDefaults.colors(containerColor = bg, focusedContainerColor = bg),
-        border = CardDefaults.border(
-            border = androidx.tv.material3.Border.None,
-            focusedBorder = androidx.tv.material3.Border.None
+        colors = CardDefaults.colors(
+            containerColor = Color.Transparent,
+            focusedContainerColor = Color.Transparent,
+            pressedContainerColor = Color.Transparent
         ),
-        shape = CardDefaults.shape(shape = RoundedCornerShape(50)),
-        scale = CardDefaults.scale(focusedScale = 1f, pressedScale = 1f)
+        border = CardDefaults.border(border = androidx.tv.material3.Border.None, focusedBorder = androidx.tv.material3.Border.None),
+        scale = CardDefaults.scale(focusedScale = 1f, pressedScale = 1f),
+        shape = CardDefaults.shape(shape = RoundedCornerShape(50))
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth().height((50 * referenceScale).dp)
-                .semantics { contentDescription = profileName; role = Role.Button }
-                .padding(horizontal = 2.dp),
+            modifier = Modifier.fillMaxWidth().height((60 * referenceScale).dp)
+                .semantics { contentDescription = profileName; role = Role.Button },
             verticalAlignment = Alignment.CenterVertically
         ) {
-            ProfileAvatarCircle(
-                name = profileName,
-                colorHex = profileColorHex,
-                size = (50 * referenceScale).dp,
-                avatarImageUrl = profileAvatarImageUrl,
-                imageCrossfade = false,
-                modifier = Modifier.graphicsLayer { scaleX = avatarScale; scaleY = avatarScale }
-            )
-            Spacer(Modifier.width((8 * referenceScale).dp))
-            Text(
-                text = profileName,
-                color = ink,
-                fontSize = (25 * referenceScale).sp,
-                fontWeight = FontWeight.Medium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-                style = androidx.tv.material3.MaterialTheme.typography.titleLarge.copy(
-                    textDirection = profileName.contentTextDirection()
+            Box(
+                modifier = Modifier.size((56 * referenceScale).dp)
+                    .graphicsLayer {
+                        scaleX = avatarScale
+                        scaleY = avatarScale
+                    }
+                    .border((4 * referenceScale).dp, ring, CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                ProfileAvatarCircle(
+                    name = profileName, colorHex = profileColorHex,
+                    size = ((if (focused) 48 else 46) * referenceScale).dp,
+                    avatarImageUrl = profileAvatarImageUrl, imageCrossfade = false
                 )
-            )
+            }
+            Spacer(Modifier.width((10 * referenceScale).dp))
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.Center) {
+                Text(
+                    text = profileName, color = GlassIdleInk,
+                    fontSize = (25 * referenceScale).sp, fontWeight = FontWeight.Medium,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    textAlign = textAlignment, modifier = Modifier.fillMaxWidth()
+                )
+                if (focused) Text(
+                    text = stringResource(R.string.sidebar_switch_profile),
+                    color = Color.White.copy(alpha = 0.65f),
+                    fontSize = (19 * referenceScale).sp, maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = textAlignment, modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
+    }
+}
+
+/** A second content state of the same glass surface; no new account system. */
+@Composable
+internal fun SidebarProfilePicker(
+    profiles: List<SidebarProfileChoice>,
+    activeId: Int,
+    referenceScale: Float,
+    opacity: Float,
+    enabled: Boolean,
+    switching: Boolean,
+    focusRequester: FocusRequester,
+    onChoose: (Int) -> Unit,
+    onBack: () -> Unit
+) {
+    val align = if (LocalLayoutDirection.current == LayoutDirection.Rtl) TextAlign.Right else TextAlign.Left
+    val initialId = profiles.firstOrNull { it.id == activeId }?.id ?: profiles.firstOrNull()?.id
+    Column(
+        Modifier.fillMaxSize()
+            .graphicsLayer { alpha = opacity.coerceIn(0f, 1f) }
+            .padding(horizontal = (19 * referenceScale).dp, vertical = (18 * referenceScale).dp),
+        verticalArrangement = Arrangement.spacedBy((10 * referenceScale).dp)
+    ) {
+        var backFocused by remember { mutableStateOf(false) }
+        Card(
+            onClick = onBack,
+            modifier = Modifier.fillMaxWidth().height((58 * referenceScale).dp)
+                .onFocusChanged { backFocused = it.hasFocus }
+                .focusProperties { canFocus = enabled },
+            colors = CardDefaults.colors(containerColor = Color.Transparent, focusedContainerColor = GlassFocusedColor),
+            scale = CardDefaults.scale(focusedScale = 1f, pressedScale = 1f),
+            shape = CardDefaults.shape(shape = RoundedCornerShape(50))
+        ) {
+            Box(Modifier.fillMaxSize().padding(horizontal = (14 * referenceScale).dp), contentAlignment = Alignment.CenterStart) {
+                // Use the same localized caption as the header.
+                Text(stringResource(R.string.sidebar_switch_profile), color = if (backFocused) GlassFocusedInk else GlassIdleInk,
+                    fontSize = (24 * referenceScale).sp, fontWeight = FontWeight.Medium, maxLines = 1)
+            }
+        }
+        profiles.forEach { profile ->
+            key(profile.id) {
+                var focused by remember { mutableStateOf(false) }
+                val bg = if (focused) GlassFocusedColor else if (profile.id == activeId) GlassSelectedColor else Color.Transparent
+                Card(
+                    onClick = { if (enabled && !switching) onChoose(profile.id) },
+                    modifier = Modifier.fillMaxWidth().height((66 * referenceScale).dp)
+                        .then(if (profile.id == initialId) Modifier.focusRequester(focusRequester) else Modifier)
+                        .onFocusChanged { focused = it.hasFocus }
+                        .focusProperties { canFocus = enabled },
+                    colors = CardDefaults.colors(containerColor = Color.Transparent, focusedContainerColor = Color.Transparent, pressedContainerColor = Color.Transparent),
+                    border = CardDefaults.border(border = androidx.tv.material3.Border.None, focusedBorder = androidx.tv.material3.Border.None),
+                    shape = CardDefaults.shape(shape = RoundedCornerShape(50)),
+                    scale = CardDefaults.scale(focusedScale = 1f, pressedScale = 1f)
+                ) {
+                    Row(
+                        Modifier.fillMaxSize().background(bg, RoundedCornerShape(50))
+                            .padding(horizontal = (8 * referenceScale).dp)
+                            .semantics { selected = profile.id == activeId },
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        ProfileAvatarCircle(name = profile.name, colorHex = profile.colorHex,
+                            size = (46 * referenceScale).dp, avatarImageUrl = profile.avatarUrl, imageCrossfade = false)
+                        Spacer(Modifier.width((12 * referenceScale).dp))
+                        Text(profile.name, color = if (focused) GlassFocusedInk else GlassIdleInk,
+                            modifier = Modifier.weight(1f), textAlign = align,
+                            fontSize = (25 * referenceScale).sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (profile.id == activeId) Text("✓", color = if (focused) GlassFocusedInk else GlassIdleInk,
+                            fontSize = (23 * referenceScale).sp)
+                    }
+                }
+            }
         }
     }
 }
