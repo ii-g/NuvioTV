@@ -211,14 +211,14 @@ internal class SidebarGlRenderer : AutoCloseable {
         const val VERTEX = """
             attribute vec2 aPos;
             attribute vec2 aUv;
-            varying vec2 vUv;
+            varying mediump vec2 vUv;
             void main() { vUv = aUv; gl_Position = vec4(aPos, 0.0, 1.0); }
         """
         const val BLUR = """
             precision mediump float;
             uniform sampler2D uImage;
             uniform vec2 uStep;
-            varying vec2 vUv;
+            varying mediump vec2 vUv;
             void main() {
                 vec4 c = texture2D(uImage, vUv) * 0.227027;
                 c += (texture2D(uImage, vUv + uStep * 1.384615) +
@@ -236,7 +236,7 @@ internal class SidebarGlRenderer : AutoCloseable {
             uniform vec2 uSize;
             uniform vec2 uFrame;
             uniform float uRadius;
-            varying vec2 vUv;
+            varying mediump vec2 vUv;
             float sd(vec2 p) {
                 vec2 b = max(uSize * 0.5 - vec2(uRadius), vec2(0.0));
                 vec2 q = abs(p) - b;
