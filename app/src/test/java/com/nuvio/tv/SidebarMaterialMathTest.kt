@@ -40,6 +40,16 @@ class SidebarMaterialMathTest {
                 assertEquals(0.502f*input+15f,actual,0.0001f)
             }
         }
-        assertTrue(m[0] > m[5] && m[10] > m[5])
+        // RGB basis vectors verify the row-major order, not an accidental
+        // strict comparison between the identical red-to-green/blue coefficients.
+        assertEquals(0.634f, m[0], 0.000001f)
+        assertEquals(-0.066f, m[5], 0.000001f)
+        assertEquals(-0.066f, m[10], 0.000001f)
+        assertEquals(-0.120f, m[1], 0.000001f)
+        assertEquals(0.580f, m[6], 0.000001f)
+        assertEquals(-0.120f, m[11], 0.000001f)
+        assertEquals(-0.012f, m[2], 0.000001f)
+        assertEquals(-0.012f, m[7], 0.000001f)
+        assertEquals(0.688f, m[12], 0.000001f)
     }
 }
