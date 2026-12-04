@@ -2244,7 +2244,8 @@ private fun ModernSidebarScaffold(
     // progress values. Compose preserves velocity when the target reverses.
     val textMeasurer = rememberTextMeasurer()
     val density = LocalDensity.current
-    val compactItem = if (showProfilePicker || profilePickerProgress > 0.005f) profilePillItem else selectedDrawerItem
+    val pickerAnimating by remember { derivedStateOf { profilePickerProgress > 0.005f } }
+    val compactItem = if (showProfilePicker || pickerAnimating) profilePillItem else selectedDrawerItem
     val compactWidth = remember(textMeasurer, density, compactItem.label, glassUnit) {
         val labelPx = textMeasurer.measure(
             text = AnnotatedString(compactItem.label),
@@ -2291,18 +2292,18 @@ private fun ModernSidebarScaffold(
         label = "compactContentFade"
     )
     val sidebarBlocksContentKeys by remember { derivedStateOf { sidebarExpandProgress > 0.2f } }
-    val showGlass = showSidebar && (isSidebarExpanded || backgroundOpacity > 0.001f ||
-        sidebarExpandProgress > 0.001f || pillOpacity > 0.001f || target == GlassMenuState.Pill)
+    val expandedAnimationVisible by remember { derivedStateOf { sidebarExpandProgress > 0.005f } }
     // No graphics material resources are created at launch or for the idle pill.
     // Keep the backend alive only through the opening/closing surfaces.
     val gpuMaterialActive = modernSidebarBlurEnabled && showSidebar && !profilePinVisible &&
-        (isSidebarExpanded || showProfilePicker || sidebarExpandProgress > 0.005f ||
-            profilePickerProgress > 0.005f)
+        (isSidebarExpanded || showProfilePicker || expandedAnimationVisible || pickerAnimating)
     val gpuMaterial = rememberSidebarGpuMaterial(
         active = gpuMaterialActive,
         radiusPx = with(density) { (SidebarMaterialMath.REFERENCE_RADIUS * glassUnit).dp.toPx() }
     )
 
+    // Keep the content draw modifier instance stable through menu animation frames.
+    val contentBackdropModifier = remember(gpuMaterial) { gpuMaterial?.sourceModifier() ?: Modifier }
     val diagnosticView = LocalView.current
     val diagnosticPhase = when {
         !showSidebar -> "hidden"
@@ -2319,7 +2320,7 @@ private fun ModernSidebarScaffold(
         diagnostics.mark("phase=$diagnosticPhase gpuRequested=$gpuMaterialActive backend=${gpuMaterial != null}")
     }
 
-    val closingAnimationRunning = transition.isRunning || transition.currentState == GlassMenuState.Expanded || profilePickerProgress > 0.005f
+    val closingAnimationRunning = transition.isRunning || transition.currentState == GlassMenuState.Expanded || pickerAnimating
     LaunchedEffect(isSidebarExpanded, sidebarCollapsePending, pendingContentFocusTransfer, showSidebar, closingAnimationRunning) {
         if (!showSidebar || !pendingContentFocusTransfer || isSidebarExpanded || sidebarCollapsePending || closingAnimationRunning) {
             return@LaunchedEffect
@@ -2375,7 +2376,7 @@ private fun ModernSidebarScaffold(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .then(gpuMaterial?.sourceModifier() ?: Modifier)
+                .then(contentBackdropModifier)
                 .onPreviewKeyEvent { keyEvent ->
                     // Long-press Back on a root route directly opens the sidebar,
                     // bypassing the "scroll row to start" BackHandler in home content.
@@ -2452,10 +2453,15 @@ private fun ModernSidebarScaffold(
             }
         }
 
+        // Read per-frame animation values in a separate restart scope so the
+        // NavHost and its input/focus subtree do not recompose at spring speed.
+        SidebarVisualScope {
+        val showGlass = showSidebar && (isSidebarExpanded || backgroundOpacity > 0.001f ||
+            sidebarExpandProgress > 0.001f || pillOpacity > 0.001f || target == GlassMenuState.Pill)
         // Idle pill is a small static sibling of the content. Do not allocate
         // shadow/render layers or compose a focusable full menu when idle.
         val idleCompact = showSidebar && target == GlassMenuState.Pill &&
-            !transition.isRunning && !showProfilePicker && profilePickerProgress <= 0.005f
+            !transition.isRunning && transition.currentState == target && !showProfilePicker && !pickerAnimating
         if (idleCompact) {
             val shape = RoundedCornerShape((30 * glassUnit).dp)
             Box(
@@ -2685,7 +2691,15 @@ private fun ModernSidebarScaffold(
                 )
             }
         }
+        }
     }
+}
+
+@Composable
+private fun androidx.compose.foundation.layout.BoxScope.SidebarVisualScope(
+    content: @Composable androidx.compose.foundation.layout.BoxScope.() -> Unit
+) {
+    content()
 }
 
 private fun navigateToDrawerRoute(
