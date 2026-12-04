@@ -57,6 +57,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -1345,6 +1346,7 @@ open class MainActivity : ComponentActivity() {
                                         profileSwitchBusy = inlineSwitchBusy,
                                         profilePinVisible = inlinePinTarget != null,
                                         onProfileChoose = onInlineProfileChoose,
+                                        onAddProfile = handleSwitchProfile,
                                         onNavigate = { optimisticRoute = it },
                                         onExitApp = handleExitApp
                                     )
@@ -2062,6 +2064,7 @@ private fun ModernSidebarScaffold(
     profileSwitchBusy: Boolean,
     profilePinVisible: Boolean,
     onProfileChoose: (Int) -> Unit,
+    onAddProfile: () -> Unit,
     onNavigate: (String) -> Unit,
     onExitApp: () -> Unit
 ) {
@@ -2074,19 +2077,13 @@ private fun ModernSidebarScaffold(
     val isRtl = isRtlLayout()
     val contentFocusRequester = remember { FocusRequester() }
     val drawerItemFocusRequesters = rememberDrawerItemFocusRequesters(drawerItems)
+    val profilePillLabel = stringResource(R.string.sidebar_switch_profile)
+    val profilePillItem = remember(profilePillLabel) { DrawerItem("profilePicker", profilePillLabel, icon = Icons.Default.Person) }
     val keyboardController = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
 
     var isSidebarExpanded by remember { mutableStateOf(false) }
     var showProfilePicker by remember { mutableStateOf(false) }
     val pickerFocusRequester = remember { FocusRequester() }
-    var captureReady by remember { mutableStateOf(false) }
-    LaunchedEffect(showSidebar, modernSidebarBlurEnabled) {
-        captureReady = false
-        if (showSidebar && modernSidebarBlurEnabled) {
-            delay(1800L)
-            captureReady = true
-        }
-    }
     var sidebarCollapsePending by remember { mutableStateOf(false) }
     var pendingContentFocusTransfer by remember { mutableStateOf(false) }
     var pendingSidebarFocusRequest by remember { mutableStateOf(false) }
@@ -2132,18 +2129,26 @@ private fun ModernSidebarScaffold(
         }
     }
 
-    BackHandler(enabled = !profilePinVisible && currentRoute in rootRoutes && !isSidebarExpanded && !sidebarCollapsePending) {
+    BackHandler(enabled = !profilePinVisible && !showProfilePicker && currentRoute in rootRoutes && !isSidebarExpanded && !sidebarCollapsePending) {
         isSidebarExpanded = true
         sidebarCollapsePending = false
         pendingSidebarFocusRequest = true
     }
 
-    BackHandler(enabled = !profilePinVisible && currentRoute in rootRoutes && isSidebarExpanded && !sidebarCollapsePending) {
+    BackHandler(enabled = !profilePinVisible && currentRoute in rootRoutes && isSidebarExpanded && !sidebarCollapsePending && !showProfilePicker) {
         if (longPressBackHeld.value || profileSwitchBusy) return@BackHandler
         if (showProfilePicker) {
             showProfilePicker = false
             pendingSidebarFocusRequest = true
         } else onExitApp()
+    }
+
+    BackHandler(enabled = showProfilePicker && !profilePinVisible) {
+        if (!profileSwitchBusy) {
+            showProfilePicker = false
+            isSidebarExpanded = true
+            pendingSidebarFocusRequest = true
+        }
     }
 
     LaunchedEffect(sidebarCollapsePending, isSidebarExpanded, showSidebar) {
@@ -2171,10 +2176,12 @@ private fun ModernSidebarScaffold(
     val sidebarHazeState = remember { HazeState() }
     val profilePickerProgress by animateFloatAsState(
         targetValue = if (showProfilePicker) 1f else 0f,
-        animationSpec = tween(180, easing = FastOutSlowInEasing), label = "profilePicker"
+        animationSpec = if (showProfilePicker) spring(dampingRatio = 0.919f, stiffness = 185f, visibilityThreshold = 0.005f)
+            else spring(dampingRatio = 2.008f, stiffness = 155f, visibilityThreshold = 0.005f),
+        label = "profilePicker"
     )
     LaunchedEffect(showProfilePicker, profilePinVisible, isSidebarExpanded) {
-        if (showProfilePicker && !profilePinVisible && isSidebarExpanded) {
+        if (showProfilePicker && !profilePinVisible) {
             repeat(2) { withFrameNanos { } }
             runCatching { pickerFocusRequester.requestFocus() }
         }
@@ -2182,6 +2189,7 @@ private fun ModernSidebarScaffold(
     val canShowCompactPill = !sidebarCollapsed && selectedDrawerRoute != Screen.Search.route
     var lastVisibleMenuState by remember { mutableStateOf(GlassMenuState.Pill) }
     val target = when {
+        showProfilePicker && showSidebar -> GlassMenuState.Pill
         isSidebarExpanded && showSidebar -> GlassMenuState.Expanded
         showSidebar && canShowCompactPill && !isFloatingPillHidden -> GlassMenuState.Pill
         lastVisibleMenuState == GlassMenuState.Expanded -> GlassMenuState.HiddenAfterExpanded
@@ -2196,9 +2204,10 @@ private fun ModernSidebarScaffold(
     // progress values. Compose preserves velocity when the target reverses.
     val textMeasurer = rememberTextMeasurer()
     val density = LocalDensity.current
-    val compactWidth = remember(textMeasurer, density, selectedDrawerItem.label, glassUnit) {
+    val compactItem = if (showProfilePicker) profilePillItem else selectedDrawerItem
+    val compactWidth = remember(textMeasurer, density, compactItem.label, glassUnit) {
         val labelPx = textMeasurer.measure(
-            text = AnnotatedString(selectedDrawerItem.label),
+            text = AnnotatedString(compactItem.label),
             style = TextStyle(fontSize = (29 * glassUnit).sp, fontWeight = FontWeight.Bold),
             maxLines = 1,
             softWrap = false
@@ -2244,10 +2253,12 @@ private fun ModernSidebarScaffold(
     val sidebarBlocksContentKeys by remember { derivedStateOf { sidebarExpandProgress > 0.2f } }
     val showGlass = showSidebar && (isSidebarExpanded || backgroundOpacity > 0.001f ||
         sidebarExpandProgress > 0.001f || pillOpacity > 0.001f || target == GlassMenuState.Pill)
-    val useOpticalGlass = captureReady && modernSidebarBlurEnabled && showGlass && !profilePinVisible
-    val opticalGlassEngine = rememberSidebarGlassEngine(useOpticalGlass, pauseCapture = transition.isRunning)
-    val shouldApplySidebarHaze = useOpticalGlass && opticalGlassEngine.failed &&
+    // Never record or read back a full-screen image for the compact pill.
+    // Use the OS backdrop effect only when an expanded surface is requested.
+    val shouldApplySidebarHaze = modernSidebarBlurEnabled && showSidebar && !profilePinVisible &&
+        (isSidebarExpanded || showProfilePicker || transition.isRunning || profilePickerProgress > 0.005f) &&
         android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S
+
 
     LaunchedEffect(isSidebarExpanded, sidebarCollapsePending, pendingContentFocusTransfer, showSidebar) {
         if (!showSidebar || !pendingContentFocusTransfer || isSidebarExpanded || sidebarCollapsePending) {
@@ -2303,7 +2314,6 @@ private fun ModernSidebarScaffold(
                     if (shouldApplySidebarHaze) Modifier.hazeSource(state = sidebarHazeState)
                     else Modifier
                 )
-                .then(if (useOpticalGlass) opticalGlassEngine.sourceModifier() else Modifier)
                 .onPreviewKeyEvent { keyEvent ->
                     // Long-press Back on a root route directly opens the sidebar,
                     // bypassing the "scroll row to start" BackHandler in home content.
@@ -2342,7 +2352,7 @@ private fun ModernSidebarScaffold(
                     }
                 }
                 .onKeyEvent { keyEvent ->
-                    if (showSidebar && !isSidebarExpanded && keyEvent.type == KeyEventType.KeyDown) {
+                    if (showSidebar && !isSidebarExpanded && !showProfilePicker && keyEvent.type == KeyEventType.KeyDown) {
                         if (!keepFloatingPillExpanded) {
                             when (keyEvent.key) {
                                 Key.DirectionDown -> isFloatingPillHidden = true
@@ -2390,8 +2400,7 @@ private fun ModernSidebarScaffold(
             val visualScale = 0.8f + 0.2f * pillScaleProgress.coerceIn(0f, 1f)
             val navigationHeight = (136f + 66f * drawerItems.size +
                 10f * (drawerItems.size - 1).coerceAtLeast(0) + 19f).coerceAtMost(1010f)
-            val pickerHeight = (94f + 76f * profileChoices.size).coerceAtMost(1010f)
-            val expandedHeight = navigationHeight + (pickerHeight - navigationHeight) * profilePickerProgress
+            val expandedHeight = navigationHeight
             val inset = ((59f - 24f * progress) * glassUnit).dp
             val glassWidth = (animatedWidth.coerceIn(60f, 358f) * glassUnit).dp
             val glassHeight = ((60f + (expandedHeight - 60f) * progress) * glassUnit).dp
@@ -2415,8 +2424,7 @@ private fun ModernSidebarScaffold(
                                 scaleY = visualScale
                                 transformOrigin = TransformOrigin.Center
                             }
-                            .sidebarGlassSurface(glassShape, glassUnit, captureReady && modernSidebarBlurEnabled,
-                                sidebarHazeState, opticalGlassEngine)
+                            .sidebarGlassSurface(glassShape, glassUnit, shouldApplySidebarHaze, sidebarHazeState)
                     )
                     Box(
                         modifier = Modifier.fillMaxSize().clip(glassShape)
@@ -2427,21 +2435,6 @@ private fun ModernSidebarScaffold(
                             return@onPreviewKeyEvent false
                         }
                         sidebarActivityTick++
-                        if (showProfilePicker) {
-                            val collapseKey = if (isRtl) Key.DirectionLeft else Key.DirectionRight
-                            when (keyEvent.key) {
-                                collapseKey -> {
-                                    if (!profileSwitchBusy && !profilePinVisible) {
-                                        showProfilePicker = false
-                                        pendingSidebarFocusRequest = true
-                                    }
-                                    return@onPreviewKeyEvent true
-                                }
-                                Key.DirectionUp -> { focusManager.moveFocus(FocusDirection.Up); return@onPreviewKeyEvent true }
-                                Key.DirectionDown -> { focusManager.moveFocus(FocusDirection.Down); return@onPreviewKeyEvent true }
-                                else -> return@onPreviewKeyEvent false
-                            }
-                        }
                         when (keyEvent.key) {
                             Key.DirectionUp -> {
                                 if (focusedDrawerIndex == sidebarTopBoundaryIndex) {
@@ -2487,8 +2480,8 @@ private fun ModernSidebarScaffold(
                         }
                     }
                     ) {
-                    if (profilePickerProgress < 0.999f) {
-                    Box(Modifier.fillMaxSize().graphicsLayer { alpha = 1f - profilePickerProgress }) {
+                    if (isSidebarExpanded || progress > 0.005f) {
+                    Box(Modifier.fillMaxSize()) {
                     ModernSidebarBlurPanel(
                         drawerItems = drawerItems,
                         selectedDrawerRoute = selectedDrawerRoute,
@@ -2518,37 +2511,15 @@ private fun ModernSidebarScaffold(
                         showProfileSelector = showProfileSelector,
                         onSwitchProfile = {
                             showProfilePicker = true
+                            isSidebarExpanded = false
                             pendingSidebarFocusRequest = false
                         }
                     )
                     }
                     }
-                    if (showProfilePicker || profilePickerProgress > 0.001f) {
-                        SidebarProfilePicker(
-                            profiles = profileChoices,
-                            activeId = activeProfileId,
-                            referenceScale = glassUnit,
-                            opacity = profilePickerProgress,
-                            enabled = showProfilePicker && isSidebarExpanded && !profilePinVisible,
-                            switching = profileSwitchBusy,
-                            focusRequester = pickerFocusRequester,
-                            onChoose = { id ->
-                                if (id == activeProfileId) {
-                                    showProfilePicker = false
-                                    pendingSidebarFocusRequest = true
-                                } else onProfileChoose(id)
-                            },
-                            onBack = {
-                                if (!profileSwitchBusy) {
-                                    showProfilePicker = false
-                                    pendingSidebarFocusRequest = true
-                                }
-                            }
-                        )
-                    }
                     if (compactOpacity > 0.001f) {
                         SidebarCompactContent(
-                            item = selectedDrawerItem,
+                            item = compactItem,
                             referenceScale = glassUnit,
                             opacity = compactOpacity,
                             contentFade = compactFade,
@@ -2559,6 +2530,7 @@ private fun ModernSidebarScaffold(
                                 .offset(x = (pillOffset * glassUnit).dp, y = (pillOffset * glassUnit).dp)
                                 .width((compactWidth * glassUnit).dp),
                             onExpand = {
+                                showProfilePicker = false
                                 isSidebarExpanded = true
                                 sidebarCollapsePending = false
                                 pendingSidebarFocusRequest = true
@@ -2567,6 +2539,63 @@ private fun ModernSidebarScaffold(
                     }
                     }
                 }
+            }
+        }
+        // Apple collapses navigation to the switch-profile pill and opens a
+        // separate two-column grid anchored below it (not inside the menu).
+        if (showSidebar && (showProfilePicker || profilePickerProgress > 0.005f)) {
+            val count = (profileChoices.size + if (profileChoices.size < 6) 1 else 0).coerceAtLeast(1)
+            val gridProgress = profilePickerProgress.coerceIn(0f, 1f)
+            val gridShape = RoundedCornerShape((48 * glassUnit).dp)
+            Box(
+                modifier = Modifier.align(Alignment.TopStart)
+                    .padding(start = (50 * glassUnit).dp, top = (126 * glassUnit).dp)
+                    .width((sidebarProfileGridWidth(count) * glassUnit).dp)
+                    .height((sidebarProfileGridHeight(count) * glassUnit).dp)
+                    .graphicsLayer {
+                        alpha = gridProgress
+                        scaleX = 0.5f + 0.5f * gridProgress
+                        scaleY = scaleX
+                        transformOrigin = TransformOrigin(if (isRtl) 1f else 0f, 0f)
+                    }
+                    .sidebarGlassSurface(gridShape, glassUnit, shouldApplySidebarHaze, sidebarHazeState)
+                    .onPreviewKeyEvent { event ->
+                        if (event.type != KeyEventType.KeyDown || !showProfilePicker) return@onPreviewKeyEvent false
+                        val direction = when (event.key) {
+                            Key.DirectionLeft -> FocusDirection.Left
+                            Key.DirectionRight -> FocusDirection.Right
+                            Key.DirectionDown -> FocusDirection.Down
+                            Key.DirectionUp -> FocusDirection.Up
+                            else -> null
+                        }
+                        if (direction != null) {
+                            val moved = focusManager.moveFocus(direction)
+                            if (!moved && !profileSwitchBusy && !profilePinVisible &&
+                                (event.key == Key.DirectionUp || event.key == if (isRtl) Key.DirectionLeft else Key.DirectionRight)) {
+                                showProfilePicker = false
+                                isSidebarExpanded = true
+                                pendingSidebarFocusRequest = true
+                            }
+                            true
+                        } else false
+                    }
+            ) {
+                SidebarProfilePicker(
+                    profiles = profileChoices,
+                    activeId = activeProfileId,
+                    referenceScale = glassUnit,
+                    opacity = 1f,
+                    enabled = showProfilePicker && !profilePinVisible,
+                    switching = profileSwitchBusy,
+                    focusRequester = pickerFocusRequester,
+                    onChoose = { id ->
+                        if (id == activeProfileId) {
+                            showProfilePicker = false
+                            pendingContentFocusTransfer = true
+                        } else onProfileChoose(id)
+                    },
+                    onAddProfile = onAddProfile
+                )
             }
         }
     }
