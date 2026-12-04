@@ -55,22 +55,57 @@ jobs:
           FORK_RELEASE_KEY_PASSWORD: ${{ secrets.FORK_RELEASE_KEY_PASSWORD }}
           FORK_RELEASE_STORE_PASSWORD: ${{ secrets.FORK_RELEASE_STORE_PASSWORD }}
         run: |
-          printf '%s' "$FORK_RELEASE_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/fork-release.jks"
+          # Normalize transport formatting without printing secret material.
+          if python3 - <<'PY'
+          import base64, os, pathlib, re, sys
+          raw = os.environ.get("FORK_RELEASE_KEYSTORE_BASE64", "").strip()
+          if len(raw) >= 2 and raw[0] == raw[-1] and raw[0] in ("'", '"'):
+              raw = raw[1:-1]
+          raw = re.sub(r"\s+", "", raw.replace("\\r", "").replace("\\n", ""))
+          try:
+              if not raw:
+                  raise ValueError("empty")
+              data = base64.b64decode(raw + "=" * (-len(raw) % 4), altchars=b"-_", validate=True)
+              if not data:
+                  raise ValueError("empty")
+              pathlib.Path(os.environ["RUNNER_TEMP"], "fork-release.jks").write_bytes(data)
+          except (ValueError, OSError):
+              sys.exit(1)
+          PY
+          then
+            if keytool -list -keystore "$RUNNER_TEMP/fork-release.jks" -storepass:env FORK_RELEASE_STORE_PASSWORD -alias "$FORK_RELEASE_KEY_ALIAS" >/dev/null 2>&1; then
+              {
+                echo "NUVIO_RELEASE_STORE_FILE=$RUNNER_TEMP/fork-release.jks"
+                echo "NUVIO_RELEASE_KEY_ALIAS=$FORK_RELEASE_KEY_ALIAS"
+                echo "NUVIO_RELEASE_KEY_PASSWORD=$FORK_RELEASE_KEY_PASSWORD"
+                echo "NUVIO_RELEASE_STORE_PASSWORD=$FORK_RELEASE_STORE_PASSWORD"
+                echo "SIDEBAR_APK_ARTIFACT=app-full-universal-release.apk"
+              } >> "$GITHUB_ENV"
+              exit 0
+            fi
+          fi
+          # This branch is a visual preview, not a production release.
+          # Use the project's existing CI signing option if the fork key is unusable.
+          rm -f "$RUNNER_TEMP/fork-release.jks"
+          echo "::warning::Fork signing key is unusable; building a debug-signed preview APK, not an update to the signed fork."
           {
-            echo "NUVIO_RELEASE_STORE_FILE=$RUNNER_TEMP/fork-release.jks"
-            echo "NUVIO_RELEASE_KEY_ALIAS=$FORK_RELEASE_KEY_ALIAS"
-            echo "NUVIO_RELEASE_KEY_PASSWORD=$FORK_RELEASE_KEY_PASSWORD"
-            echo "NUVIO_RELEASE_STORE_PASSWORD=$FORK_RELEASE_STORE_PASSWORD"
+            echo "CI_USE_DEBUG_SIGNING=true"
+            echo "SIDEBAR_APK_ARTIFACT=sidebar-preview-debug-signed.apk"
           } >> "$GITHUB_ENV"
 
       - name: Test updater and build fullRelease APK
         run: ./gradlew :app:testFullReleaseUnitTest --tests 'com.nuvio.tv.updater.*' :app:assembleFullRelease --stacktrace
 
+      - name: Name APK according to signing mode
+        run: |
+          mkdir -p "$RUNNER_TEMP/sidebar-apk"
+          cp app/build/outputs/apk/full/release/app-full-universal-release.apk "$RUNNER_TEMP/sidebar-apk/$SIDEBAR_APK_ARTIFACT"
+
       - name: Upload fullRelease APK
         uses: actions/upload-artifact@v7
         with:
-          name: app-full-universal-release.apk
-          path: app/build/outputs/apk/full/release/app-full-universal-release.apk
+          name: ${{ env.SIDEBAR_APK_ARTIFACT }}
+          path: ${{ runner.temp }}/sidebar-apk/${{ env.SIDEBAR_APK_ARTIFACT }}
           archive: false
           if-no-files-found: error
           retention-days: 7
