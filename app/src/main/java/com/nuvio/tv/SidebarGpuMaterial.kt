@@ -19,6 +19,7 @@ import androidx.compose.ui.graphics.RenderEffect
 import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.layer.CompositingStrategy
 import androidx.compose.ui.graphics.layer.GraphicsLayer
@@ -86,6 +87,7 @@ internal object SidebarMaterialMath {
 internal class SidebarGpuMaterial(
     private val sourceLayer: GraphicsLayer,
     private val pyramid: List<GraphicsLayer>,
+    private val blurredLayer: GraphicsLayer,
     private val radius: Float,
     private val materialEffect: RenderEffect
 ) {
@@ -113,7 +115,9 @@ internal class SidebarGpuMaterial(
                     sizes = SidebarMaterialMath.sizes(dimensions.width, dimensions.height, radius)
                     if (sizes.isEmpty()) return@drawWithContent
                     pyramid.forEach { it.renderEffect = null }
-                    pyramid[sizes.lastIndex].renderEffect = SidebarGpuEffects.blur(sizes.last())
+                    // Keep all downsampling targets free of effects. The final
+                    // blur runs in a dedicated, untransformed reduced-size node.
+                    blurredLayer.renderEffect = SidebarGpuEffects.positionStableBlur()
                 }
                 // Reuse the display lists and native layers. Only active menu draws
                 // trigger processing; nothing is scheduled during startup or idle.
@@ -122,6 +126,7 @@ internal class SidebarGpuMaterial(
                 sizes.forEachIndexed { index, outputSize ->
                     val output = pyramid[index]
                     output.compositingStrategy = CompositingStrategy.Offscreen
+                    output.clip = true
                     val previous = input
                     val sx = outputSize.width.toFloat() / inputSize.width
                     val sy = outputSize.height.toFloat() / inputSize.height
@@ -132,8 +137,15 @@ internal class SidebarGpuMaterial(
                     input = output
                     inputSize = outputSize
                 }
+                val reducedInput = input
+                blurredLayer.compositingStrategy = CompositingStrategy.Offscreen
+                blurredLayer.clip = true
+                blurredLayer.record(size = inputSize) {
+                    drawRect(Color.Black)
+                    drawLayer(reducedInput)
+                }
                 finalSize = inputSize
-                finalLayer = input
+                finalLayer = blurredLayer
             } catch (error: RuntimeException) {
                 // Keep the ordinary content and the solid panel if a vendor backend fails.
                 failed = true
@@ -150,21 +162,29 @@ internal class SidebarGpuMaterial(
         if (failed || !drawContext.canvas.nativeCanvas.isHardwareAccelerated ||
             source.size.width <= 0 || source.size.height <= 0 ||
             reduced.width <= 0 || reduced.height <= 0 || size.width <= 0 || size.height <= 0) return
+        // Map the real drawn corners into one common source coordinate space.
+        // Use the draw bounds rather than the outer layout dimensions (which may
+        // include padding/offset modifiers) and keep clipping in panel space.
         val start = source.localPositionOf(destination, Offset.Zero)
-        val end = source.localPositionOf(destination, Offset(destination.size.width.toFloat(), destination.size.height.toFloat()))
+        val end = source.localPositionOf(destination, Offset(size.width, size.height))
         val extent = end - start
-        if (extent.x <= 0f || extent.y <= 0f) return
+        if (!start.x.isFinite() || !start.y.isFinite() || !extent.x.isFinite() ||
+            !extent.y.isFinite() || extent.x <= 0f || extent.y <= 0f) return
         val sx = size.width / extent.x
         val sy = size.height / extent.y
         val panelSize = IntSize(size.width.roundToInt().coerceAtLeast(1), size.height.roundToInt().coerceAtLeast(1))
         try {
             panel.renderEffect = materialEffect
+            panel.clip = true
+            panel.compositingStrategy = CompositingStrategy.Offscreen
             panel.record(size = panelSize) {
                 drawRect(Color.Black)
-                translate(-start.x * sx, -start.y * sy) {
-                    scale(source.size.width.toFloat() / reduced.width * sx,
-                        source.size.height.toFloat() / reduced.height * sy, pivot = Offset.Zero) {
-                        drawLayer(layer)
+                clipRect(0f, 0f, panelSize.width.toFloat(), panelSize.height.toFloat()) {
+                    translate(-start.x * sx, -start.y * sy) {
+                        scale(sourceSize.width.toFloat() / reduced.width * sx,
+                            sourceSize.height.toFloat() / reduced.height * sy, pivot = Offset.Zero) {
+                            drawLayer(layer)
+                        }
                     }
                 }
             }
@@ -184,8 +204,9 @@ internal fun rememberSidebarGpuMaterial(active: Boolean, radiusPx: Float): Sideb
     val levels = listOf(rememberGraphicsLayer(), rememberGraphicsLayer(), rememberGraphicsLayer(),
         rememberGraphicsLayer(), rememberGraphicsLayer(), rememberGraphicsLayer(), rememberGraphicsLayer(),
         rememberGraphicsLayer())
+    val blurred = rememberGraphicsLayer()
     return remember(source, radiusPx) {
-        runCatching { SidebarGpuMaterial(source, levels, radiusPx, SidebarGpuEffects.material()) }
+        runCatching { SidebarGpuMaterial(source, levels, blurred, radiusPx, SidebarGpuEffects.material()) }
             .onFailure { android.util.Log.w("NuvioSidebarGPU", "Unable to initialize material", it) }
             .getOrNull()
     }
@@ -206,6 +227,12 @@ internal fun Modifier.sidebarGpuBackdrop(engine: SidebarGpuMaterial?): Modifier 
 
 @RequiresApi(31)
 internal object SidebarGpuEffects {
+    // The custom chained AGSL blur clipped shader coordinates to a logical
+    // reduced-size rectangle. On API 33 the rendered result sampled the wrong
+    // part of the scene. Use the platform's position-aware clamp until a
+    // separate custom blur passes spatial instrumentation, not just compilation.
+    fun positionStableBlur(): RenderEffect = platformBlur().asComposeRenderEffect()
+
     fun blur(size: IntSize): RenderEffect {
         val native = if (Build.VERSION.SDK_INT >= 33) {
             runCatching { referenceBlur(size) }.getOrElse {
