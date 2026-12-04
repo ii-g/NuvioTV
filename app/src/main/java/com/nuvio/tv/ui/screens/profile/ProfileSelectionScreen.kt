@@ -2111,6 +2111,29 @@ internal fun EditProfileOverlay(
     }
 }
 
+/** Reuse the existing protected-profile PIN entry, including keyboard and error behavior. */
+@Composable
+internal fun SidebarProfilePinEntry(
+    profile: UserProfile,
+    isWorking: Boolean,
+    errorMessage: String?,
+    onClearError: () -> Unit,
+    onDismiss: () -> Unit,
+    onSubmit: (String) -> Unit
+) {
+    val state = remember(profile) { ProfilePinOverlayState.Unlock(profile) }
+    Box(Modifier.fillMaxSize().background(Color.Black)) {
+        ProfilePinOverlay(
+            state = state,
+            isWorking = isWorking,
+            errorMessage = errorMessage,
+            onClearError = onClearError,
+            onDismiss = onDismiss,
+            onSubmit = onSubmit
+        )
+    }
+}
+
 @Composable
 private fun ProfilePinOverlay(
     state: ProfilePinOverlayState,
