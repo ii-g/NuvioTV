@@ -1944,12 +1944,9 @@ private fun ModernSidebarScaffold(
     onExitApp: () -> Unit
 ) {
     val showSidebar = currentRoute in rootRoutes
-    val sidebarTokens = NuvioComponents.tokens.sidebar
-    val collapsedSidebarWidth = if (sidebarCollapsed) NuvioTheme.spacing.none else sidebarTokens.collapsedWidth
     val configuration = LocalConfiguration.current
     val glassUnit = kotlin.math.sqrt((configuration.screenWidthDp / 1920f) * (configuration.screenHeightDp / 1080f))
         .coerceAtLeast(0.1f)
-    val openSidebarWidth = (393 * glassUnit).dp
 
     val focusManager = LocalFocusManager.current
     val isRtl = isRtlLayout()
@@ -2038,11 +2035,17 @@ private fun ModernSidebarScaffold(
     val shouldApplySidebarHaze = showSidebar && modernSidebarBlurEnabled &&
         android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S
     val canShowCompactPill = !sidebarCollapsed && selectedDrawerRoute != Screen.Search.route
+    var lastVisibleMenuState by remember { mutableStateOf(GlassMenuState.Pill) }
     val target = when {
         isSidebarExpanded && showSidebar -> GlassMenuState.Expanded
         showSidebar && canShowCompactPill && !isFloatingPillHidden -> GlassMenuState.Pill
-        showSidebar && !canShowCompactPill -> GlassMenuState.HiddenAfterExpanded
+        lastVisibleMenuState == GlassMenuState.Expanded -> GlassMenuState.HiddenAfterExpanded
         else -> GlassMenuState.Hidden
+    }
+    LaunchedEffect(target) {
+        if (target == GlassMenuState.Expanded || target == GlassMenuState.Pill) {
+            lastVisibleMenuState = target
+        }
     }
     // Four independent channels have the same physical spring; no products of
     // progress values. Compose preserves velocity when the target reverses.
@@ -2072,7 +2075,6 @@ private fun ModernSidebarScaffold(
         label = "compactContentFade"
     )
     val sidebarBlocksContentKeys by remember { derivedStateOf { sidebarExpandProgress > 0.2f } }
-    val sidebarShowExpandedPanel by remember { derivedStateOf { sidebarExpandProgress > 0.01f } }
     val showGlass = showSidebar && (isSidebarExpanded || backgroundOpacity > 0.001f ||
         sidebarExpandProgress > 0.001f || pillOpacity > 0.001f || target == GlassMenuState.Pill)
     val useOpticalGlass = modernSidebarBlurEnabled && showGlass
@@ -2230,7 +2232,7 @@ private fun ModernSidebarScaffold(
             val expandedHeight = (136f + 66f * drawerItems.size +
                 10f * (drawerItems.size - 1).coerceAtLeast(0) + 19f).coerceAtMost(1010f)
             val inset = ((59f - 24f * progress) * glassUnit).dp
-            val fromWidth = if (compactOpacity <= 0.001f) 250f else compactWidth
+            val fromWidth = if (compactOpacity == 0f) 250f else compactWidth
             val glassWidth = ((fromWidth + (358f - fromWidth) * progress) * glassUnit).dp
             val glassHeight = ((60f + (expandedHeight - 60f) * progress) * glassUnit).dp
             val glassShape = RoundedCornerShape(((30f + 22f * progress) * glassUnit).dp)
