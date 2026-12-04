@@ -20,6 +20,7 @@ import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import java.util.concurrent.Executors
 import kotlin.math.roundToInt
@@ -30,64 +31,57 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 
-internal data class GlassRegion(val x: Float, val y: Float, val w: Float, val h: Float, val compact: Boolean)
+internal data class GlassRegion(val x: Float, val y: Float, val w: Float, val h: Float)
 
 /**
- * Records only the navigation content, not the glass overlay. EGL work runs on its
- * own thread, with downsampled textures and bounded capture cadence.
+ * Record only content behind the navigation layer. Produce one full-screen material
+ * frame, then crop it at draw time. The morph never stretches an old panel crop.
  */
 internal class SidebarGlassEngine(private val layer: GraphicsLayer) {
-    var source: LayoutCoordinates? = null
-    private var expandedTarget: LayoutCoordinates? = null
-    private var compactTarget: LayoutCoordinates? = null
-    private var expandedFrame by mutableStateOf<ImageBitmap?>(null)
-    private var compactFrame by mutableStateOf<ImageBitmap?>(null)
+    private var source: LayoutCoordinates? = null
+    private var surface: LayoutCoordinates? = null
+    private var region by mutableStateOf<GlassRegion?>(null)
+    var frame by mutableStateOf<ImageBitmap?>(null)
+        private set
     var failed by mutableStateOf(false)
         private set
 
-    fun frame(compact: Boolean): ImageBitmap? = if (compact) compactFrame else expandedFrame
-
-    fun target(compact: Boolean, coordinates: LayoutCoordinates?) {
-        if (compact) {
-            compactTarget = coordinates
-            if (coordinates == null) compactFrame = null
-        } else {
-            expandedTarget = coordinates
-            if (coordinates == null) expandedFrame = null
-        }
+    fun target(coordinates: LayoutCoordinates?) {
+        surface = coordinates
+        updateRegion()
     }
 
-    fun clear() {
-        expandedFrame = null
-        compactFrame = null
-    }
-
-    fun sourceModifier(): Modifier = Modifier
-        .onGloballyPositioned { source = it }
-        .drawWithContent {
-            if (failed) {
-                drawContent()
-            } else {
-                layer.record { this@drawWithContent.drawContent() }
-                drawLayer(layer)
-            }
+    private fun updateRegion() {
+        val src = source?.takeIf { it.isAttached }
+        val dst = surface?.takeIf { it.isAttached }
+        if (src == null || dst == null || src.size.width <= 0 || src.size.height <= 0 ||
+            dst.size.width <= 0 || dst.size.height <= 0) {
+            region = null
+            return
         }
-
-    private fun region(compact: Boolean): GlassRegion? {
-        val src = source?.takeIf { it.isAttached } ?: return null
-        val dst = (if (compact) compactTarget else expandedTarget)?.takeIf { it.isAttached } ?: return null
         val sw = src.size.width.toFloat()
         val sh = src.size.height.toFloat()
-        if (sw <= 0 || sh <= 0 || dst.size.width <= 0 || dst.size.height <= 0) return null
         val start = src.localPositionOf(dst, Offset.Zero)
         val end = src.localPositionOf(dst, Offset(dst.size.width.toFloat(), dst.size.height.toFloat()))
         val x = (start.x / sw).coerceIn(0f, 1f)
         val y = (start.y / sh).coerceIn(0f, 1f)
         val w = (end.x / sw).coerceIn(x, 1f) - x
         val h = (end.y / sh).coerceIn(y, 1f) - y
-        if (w < 0.005f || h < 0.005f) return null
-        return GlassRegion(x, y, w, h, compact)
+        region = if (w > 0f && h > 0f) GlassRegion(x, y, w, h) else null
     }
+
+    fun currentRegion(): GlassRegion? = region
+    fun clear() { frame = null }
+
+    fun sourceModifier(): Modifier = Modifier
+        .onGloballyPositioned { source = it; updateRegion() }
+        .drawWithContent {
+            if (failed) drawContent()
+            else {
+                layer.record { this@drawWithContent.drawContent() }
+                drawLayer(layer)
+            }
+        }
 
     suspend fun run() {
         val dispatcher = Executors.newSingleThreadExecutor { task ->
@@ -98,14 +92,13 @@ internal class SidebarGlassEngine(private val layer: GraphicsLayer) {
         failed = false
         try {
             while (kotlin.coroutines.coroutineContext.isActive) {
-                val regions = listOfNotNull(region(false), region(true))
-                if (regions.isEmpty() || layer.size.width <= 0 || layer.size.height <= 0) {
+                if (region == null || layer.size.width <= 0 || layer.size.height <= 0) {
                     delay(80)
                     continue
                 }
                 val snapshot = layer.toImageBitmap().asAndroidBitmap()
                 try {
-                    val results = withContext(dispatcher) {
+                    val result = withContext(dispatcher) {
                         val gl = renderer ?: SidebarGlRenderer().also { renderer = it }
                         val scale = minOf(1f, 640f / maxOf(snapshot.width, snapshot.height))
                         val w = (snapshot.width * scale).roundToInt().coerceAtLeast(1)
@@ -117,26 +110,21 @@ internal class SidebarGlassEngine(private val layer: GraphicsLayer) {
                                 upload = checkNotNull(scaled.copy(Bitmap.Config.ARGB_8888, false))
                             }
                             gl.prepare(upload)
-                            regions.map { r ->
-                                r.compact to gl.render(r.x, r.y, r.w, r.h, r.compact).asImageBitmap()
-                            }
+                            gl.render(0f, 0f, 1f, 1f, false).asImageBitmap()
                         } finally {
                             if (upload !== scaled) upload.recycle()
                             if (scaled !== snapshot) scaled.recycle()
                         }
                     }
-                    if (!reportedFirstFrame && results.isNotEmpty()) {
-                        Log.i("NuvioSidebarGL", "Optical material active: continuous multi-pass blur")
+                    if (!reportedFirstFrame) {
+                        Log.i("NuvioSidebarGL", "Dark material active: shared pyramid and color transform")
                         reportedFirstFrame = true
                     }
-                    for ((compact, image) in results) {
-                        if (compact && compactTarget?.isAttached == true) compactFrame = image
-                        if (!compact && expandedTarget?.isAttached == true) expandedFrame = image
-                    }
+                    if (surface?.isAttached == true) frame = result
                 } finally {
                     snapshot.recycle()
                 }
-                // 5 fps maximum for this prototype; UI and focus animation remain independent.
+                // Full-scene material updates remain bounded; crop and morph run at UI frame rate.
                 delay(200)
             }
         } catch (cancel: CancellationException) {
@@ -144,11 +132,14 @@ internal class SidebarGlassEngine(private val layer: GraphicsLayer) {
         } catch (error: Exception) {
             failed = true
             clear()
-            Log.w("NuvioSidebarGL", "Optical backend unavailable; using glass fallback", error)
+            Log.w("NuvioSidebarGL", "Material backend unavailable; using glass fallback", error)
         } finally {
-            withContext(NonCancellable + dispatcher) { renderer?.close() }
-            dispatcher.close()
-            clear()
+            try {
+                withContext(NonCancellable + dispatcher) { renderer?.close() }
+            } finally {
+                dispatcher.close()
+                clear()
+            }
         }
     }
 }
@@ -163,22 +154,21 @@ internal fun rememberSidebarGlassEngine(enabled: Boolean): SidebarGlassEngine {
     return engine
 }
 
-/** Only the material pixels are affected; text, focus and icons stay native Compose. */
 @Composable
-internal fun Modifier.glassOpticalBackdrop(engine: SidebarGlassEngine, compact: Boolean): Modifier {
-    DisposableEffect(engine, compact) {
-        onDispose { engine.target(compact, null) }
-    }
+internal fun Modifier.glassOpticalBackdrop(engine: SidebarGlassEngine): Modifier {
+    DisposableEffect(engine) { onDispose { engine.target(null) } }
     return this
-        .onGloballyPositioned { engine.target(compact, it) }
+        .onGloballyPositioned { engine.target(it) }
         .drawWithContent {
-            engine.frame(compact)?.let { image ->
-                if (size.width > 0f && size.height > 0f) {
-                    drawImage(image, dstSize = IntSize(
-                        size.width.roundToInt().coerceAtLeast(1),
-                        size.height.roundToInt().coerceAtLeast(1)
-                    ))
-                }
+            val image = engine.frame
+            val r = engine.currentRegion()
+            if (image != null && r != null && size.width > 0f && size.height > 0f) {
+                val x = (r.x * image.width).roundToInt().coerceIn(0, image.width - 1)
+                val y = (r.y * image.height).roundToInt().coerceIn(0, image.height - 1)
+                val right = ((r.x + r.w) * image.width).roundToInt().coerceIn(x + 1, image.width)
+                val bottom = ((r.y + r.h) * image.height).roundToInt().coerceIn(y + 1, image.height)
+                drawImage(image, srcOffset = IntOffset(x, y), srcSize = IntSize(right - x, bottom - y),
+                    dstSize = IntSize(size.width.roundToInt().coerceAtLeast(1), size.height.roundToInt().coerceAtLeast(1)))
             }
             drawContent()
         }
