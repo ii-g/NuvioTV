@@ -104,7 +104,7 @@ internal class SidebarGpuMaterial(
         private set
     private var sourceRecorded = false
 
-    fun sourceModifier(active: State<Boolean>): Modifier = Modifier
+    fun sourceModifier(active: State<Boolean> = mutableStateOf(true)): Modifier = Modifier
         .onGloballyPositioned { sourceCoordinates = it }
         .drawWithContent {
             if (!active.value) {
