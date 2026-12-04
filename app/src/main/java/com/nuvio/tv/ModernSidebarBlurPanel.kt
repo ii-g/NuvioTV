@@ -3,6 +3,7 @@ package com.nuvio.tv
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -67,9 +68,9 @@ import kotlinx.coroutines.delay
 
 // Independent implementation using measured reference geometry at 1920x1080.
 // Scale by the viewport in dp, not by device pixels or a fixed TV density.
-private val GlassFocusedColor = Color(0xFFF7F7FA)
-private val GlassFocusedInk = Color(0xFF3F4650)
-private val GlassIdleInk = Color(0xF0FFFFFF)
+private val GlassFocusedColor = Color.White.copy(alpha = 0.90f)
+private val GlassFocusedInk = Color.Black
+private val GlassIdleInk = Color.White.copy(alpha = 0.80f)
 
 // Shared material: experimental GLES optical backdrop, with Haze/solid fallback.
 @Composable
@@ -104,7 +105,7 @@ internal fun Modifier.sidebarGlassSurface(
         }
     } else Modifier
     return this
-        .shadow((32 * referenceScale).dp, shape, clip = false,
+        .shadow((48 * referenceScale).dp, shape, clip = false,
             ambientColor = Color.Black.copy(alpha = 0.40f), spotColor = Color.Black.copy(alpha = 0.40f))
         .clip(shape)
         .then(backdrop)
@@ -113,24 +114,18 @@ internal fun Modifier.sidebarGlassSurface(
         .border((referenceScale).dp, rim, shape)
 }
 
-/**
- * The selected route is one persistent keyed row in both states. Its icon, text,
- * focus pill and geometry interpolate in place instead of swapping composables.
- */
+/** Shared material surface is owned by the scaffold. List and compact title
+ * have independent synchronized opacity and scale, following the reference states. */
 @Composable
 internal fun ModernSidebarBlurPanel(
     drawerItems: List<DrawerItem>,
     selectedDrawerRoute: String?,
-    compactRoute: String,
     keepSidebarFocusDuringCollapse: Boolean,
     sidebarExpandProgress: Float,
-    compactLabelProgress: Float,
-    compactWidth: Float,
     referenceScale: Float,
     drawerItemFocusRequesters: Map<String, FocusRequester>,
     onDrawerItemFocused: (Int) -> Unit,
     onDrawerItemClick: (String) -> Unit,
-    onExpand: () -> Unit,
     activeProfileName: String,
     activeProfileColorHex: String,
     activeProfileAvatarImageUrl: String?,
@@ -141,15 +136,14 @@ internal fun ModernSidebarBlurPanel(
     var profileFocused by remember { mutableStateOf(false) }
     val focusEnabled = keepSidebarFocusDuringCollapse
     val p = sidebarExpandProgress.coerceIn(0f, 1f)
-    val reveal = ((p - 0.20f) / 0.80f).coerceIn(0f, 1f)
-    fun mix(from: Float, to: Float, fraction: Float = p): Float = from + (to - from) * fraction
+    val reveal = p
 
     Box(Modifier.fillMaxSize()) {
         Row(
             modifier = Modifier
                 .wrapContentSize(Alignment.TopStart, unbounded = true)
-                .offset(x = (34 * referenceScale).dp, y = (20 * referenceScale).dp)
-                .width((290 * referenceScale).dp)
+                .offset(x = (29 * referenceScale).dp, y = (20 * referenceScale).dp)
+                .width((300 * referenceScale).dp)
                 .height((50 * referenceScale).dp)
                 .graphicsLayer { alpha = reveal },
             verticalAlignment = Alignment.CenterVertically
@@ -171,8 +165,8 @@ internal fun ModernSidebarBlurPanel(
             } else if (activeProfileName.isNotEmpty()) {
                 Row(modifier = Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
                     ProfileAvatarCircle(name = activeProfileName, colorHex = activeProfileColorHex, size = (50 * referenceScale).dp, avatarImageUrl = activeProfileAvatarImageUrl, imageCrossfade = false)
-                    Spacer(Modifier.width((8 * referenceScale).dp))
-                    Text(text = activeProfileName, color = GlassIdleInk, fontSize = (25 * referenceScale).sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                    Spacer(Modifier.width((12 * referenceScale).dp))
+                    Text(text = activeProfileName, color = Color.White.copy(alpha = 0.5f), fontSize = (25 * referenceScale).sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                 }
             } else {
                 Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
@@ -183,31 +177,22 @@ internal fun ModernSidebarBlurPanel(
                     )
                 }
             }
-            Spacer(Modifier.width((8 * referenceScale).dp))
+            Spacer(Modifier.width((10 * referenceScale).dp))
             SidebarClock(referenceScale)
         }
         drawerItems.forEachIndexed { index, item ->
             key(item.route) {
-                val shared = item.route == compactRoute
-                val rowY = 128f + index * 76f
-                val alpha = if (shared) 1f else reveal
-                val rowWidth = if (shared) mix(compactWidth, 328f) else 328f
-                val rowHeight = if (shared) mix(60f, 72f) else 72f
-                val rowStart = if (shared) mix(0f, 15f) else 15f
-                val rowTop = if (shared) mix(0f, rowY) else rowY - (1f - p) * 12f
-                val rowMorph = if (shared) p else 1f
+                val rowY = 136f + index * 76f
+                val highlighted = focusedRoute == item.route ||
+                    (focusedRoute == null && !profileFocused && selectedDrawerRoute == item.route)
                 GlassNavigationItem(
                     label = item.label,
                     iconRes = item.iconRes,
                     icon = item.icon,
                     referenceScale = referenceScale,
                     selected = selectedDrawerRoute == item.route,
-                    highlighted = focusedRoute == item.route ||
-                        (focusedRoute == null && !profileFocused && selectedDrawerRoute == item.route),
+                    highlighted = highlighted,
                     focusEnabled = focusEnabled,
-                    morph = rowMorph,
-                    rowHeight = rowHeight,
-                    labelAlpha = if (shared) mix(compactLabelProgress, 1f) else 1f,
                     onFocusChanged = { focused ->
                         if (focused) {
                             focusedRoute = item.route
@@ -216,20 +201,68 @@ internal fun ModernSidebarBlurPanel(
                             focusedRoute = null
                         }
                     },
-                    onClick = {
-                        if (focusEnabled) onDrawerItemClick(item.route)
-                        else if (shared) onExpand()
-                    },
+                    onClick = { if (focusEnabled) onDrawerItemClick(item.route) },
                     modifier = Modifier
                         .align(Alignment.TopStart)
                         .wrapContentSize(Alignment.TopStart, unbounded = true)
-                        .offset(x = (rowStart * referenceScale).dp, y = (rowTop * referenceScale).dp)
-                        .width((rowWidth * referenceScale).dp)
-                        .graphicsLayer { this.alpha = alpha }
+                        .offset(x = ((if (highlighted) 11f else 19f) * referenceScale).dp, y = (rowY * referenceScale).dp)
+                        .width(((if (highlighted) 336f else 320f) * referenceScale).dp)
+                        .graphicsLayer { alpha = reveal }
                         .focusRequester(drawerItemFocusRequesters.getValue(item.route))
                 )
             }
         }
+    }
+}
+
+/** Compact content uses the same glass background as the expanded list. */
+@Composable
+internal fun SidebarCompactContent(
+    item: DrawerItem,
+    referenceScale: Float,
+    opacity: Float,
+    scale: Float,
+    modifier: Modifier = Modifier,
+    onExpand: () -> Unit
+) {
+    Row(
+        modifier = modifier
+            .height((60 * referenceScale).dp)
+            .graphicsLayer {
+                alpha = opacity.coerceIn(0f, 1f)
+                scaleX = scale
+                scaleY = scale
+            }
+            .focusProperties { canFocus = false }
+            .clickable(enabled = opacity > 0.95f, onClick = onExpand)
+            .padding(start = (5 * referenceScale).dp, end = (24 * referenceScale).dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier.size((50 * referenceScale).dp)
+                .background(Color.White.copy(alpha = 0.20f), CircleShape),
+            contentAlignment = Alignment.Center
+        ) {
+            if (item.icon != null) {
+                Icon(imageVector = item.icon, contentDescription = null, tint = Color.White,
+                    modifier = Modifier.size((34 * referenceScale).dp))
+            } else if (item.iconRes != null) {
+                Icon(painter = rememberRawSvgPainter(item.iconRes), contentDescription = null,
+                    tint = Color.White, modifier = Modifier.size((34 * referenceScale).dp))
+            }
+        }
+        Spacer(Modifier.width((10 * referenceScale).dp))
+        Text(
+            text = item.label,
+            color = Color.White,
+            fontSize = (29 * referenceScale).sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f).graphicsLayer {
+                alpha = ((opacity - 0.70f) / 0.30f).coerceIn(0f, 1f)
+            }
+        )
     }
 }
 
@@ -247,8 +280,8 @@ private fun SidebarClock(referenceScale: Float) {
     }
     Text(
         text = time,
-        color = GlassIdleInk.copy(alpha = 0.9f),
-        fontSize = (25 * referenceScale).sp,
+        color = Color.White.copy(alpha = 0.30f),
+        fontSize = (23 * referenceScale).sp,
         fontWeight = FontWeight.Medium,
         maxLines = 1
     )
@@ -263,37 +296,18 @@ private fun GlassNavigationItem(
     selected: Boolean,
     highlighted: Boolean,
     focusEnabled: Boolean,
-    morph: Float,
-    rowHeight: Float,
-    labelAlpha: Float,
     onFocusChanged: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
     val shape = RoundedCornerShape(50)
-    val background by animateColorAsState(
-        targetValue = if (highlighted) GlassFocusedColor else Color.Transparent,
-        animationSpec = tween(140),
-        label = "glassRowBackground"
-    )
-    val ink by animateColorAsState(
-        targetValue = if (highlighted) GlassFocusedInk else GlassIdleInk,
-        animationSpec = tween(140),
-        label = "glassRowInk"
-    )
-    val disc by animateColorAsState(
-        targetValue = if (highlighted) Color(0xFFE2E5EF) else Color.White.copy(alpha = 0.15f),
-        animationSpec = tween(140),
-        label = "glassIconDisc"
-    )
-    fun mix(from: Float, to: Float) = from + (to - from) * morph
-    val rowBackground = lerp(Color.Transparent, background, morph)
-    val rowInk = lerp(GlassIdleInk, ink, morph)
-    val rowDisc = lerp(Color.White.copy(alpha = 0.20f), disc, morph)
+    val rowBackground = if (highlighted) GlassFocusedColor else Color.Transparent
+    val rowInk = if (highlighted) GlassFocusedInk else GlassIdleInk
+    val rowDisc = if (highlighted) Color(0xFFD1D1D6) else Color.White.copy(alpha = 0.10f)
     Card(
         onClick = onClick,
         modifier = modifier
-            .height((rowHeight * referenceScale).dp)
+            .height((66 * referenceScale).dp)
             .onFocusChanged { onFocusChanged(it.hasFocus) }
             .focusProperties { canFocus = focusEnabled },
         colors = CardDefaults.colors(containerColor = rowBackground, focusedContainerColor = rowBackground),
@@ -307,36 +321,36 @@ private fun GlassNavigationItem(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height((rowHeight * referenceScale).dp)
+                .height((66 * referenceScale).dp)
                 .semantics {
                     contentDescription = label
                     role = Role.Tab
                     this.selected = selected
                 }
-                .padding(start = (mix(5f, 6f) * referenceScale).dp, end = (mix(5f, 16f) * referenceScale).dp),
+                .padding(start = ((if (highlighted) 8f else 0f) * referenceScale).dp, end = ((if (highlighted) 24f else 16f) * referenceScale).dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
-                modifier = Modifier.size((mix(50f, 66f) * referenceScale).dp),
+                modifier = Modifier.size((66 * referenceScale).dp),
                 contentAlignment = Alignment.Center
             ) {
-                Box(modifier = Modifier.size((mix(50f, 44f) * referenceScale).dp).background(rowDisc, CircleShape), contentAlignment = Alignment.Center) {
+                Box(modifier = Modifier.size((44 * referenceScale).dp).background(rowDisc, CircleShape), contentAlignment = Alignment.Center) {
                 if (icon != null) {
-                    Icon(imageVector = icon, contentDescription = null, tint = rowInk, modifier = Modifier.size((mix(34f, 26f) * referenceScale).dp))
+                    Icon(imageVector = icon, contentDescription = null, tint = rowInk, modifier = Modifier.size((21 * referenceScale).dp))
                 } else if (iconRes != null) {
-                    Icon(painter = rememberRawSvgPainter(iconRes), contentDescription = null, tint = rowInk, modifier = Modifier.size((mix(34f, 26f) * referenceScale).dp))
+                    Icon(painter = rememberRawSvgPainter(iconRes), contentDescription = null, tint = rowInk, modifier = Modifier.size((21 * referenceScale).dp))
                 }
                 }
             }
-            Spacer(Modifier.width((mix(10f, 2f) * referenceScale).dp))
+            Spacer(Modifier.width((2 * referenceScale).dp))
             Text(
                 text = label,
                 color = rowInk,
-                fontSize = (28 * referenceScale).sp,
-                fontWeight = FontWeight.Medium,
+                fontSize = (25 * referenceScale).sp,
+                fontWeight = FontWeight.Normal,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f).graphicsLayer { alpha = labelAlpha }
+                modifier = Modifier.weight(1f)
             )
         }
     }
