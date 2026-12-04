@@ -33,6 +33,30 @@ import org.junit.runner.RunWith
 class SidebarGpuMaterialTest {
     @get:Rule val compose = createComposeRule()
 
+    @Test fun sidebarRestoresCapturedPosterInsteadOfNewSelection() {
+        val focusReturn = SidebarFocusReturn()
+        var selected = 1
+        var restored = -1
+        focusReturn.captureTarget = {
+            val captured = selected
+            { restored = captured; true }
+        }
+        focusReturn.capture()
+        selected = 3
+        assertTrue(focusReturn.restore())
+        assertEquals(1, restored)
+        assertTrue(!focusReturn.restore())
+    }
+
+    @Test fun closingKeyDoesNotLeakRepeatOrReleaseToContent() {
+        val guard = SidebarCloseKeyGuard()
+        val key = android.view.KeyEvent.KEYCODE_DPAD_RIGHT
+        guard.arm(android.view.KeyEvent(100L, 100L, android.view.KeyEvent.ACTION_DOWN, key, 0))
+        assertTrue(guard.consume(android.view.KeyEvent(100L, 200L, android.view.KeyEvent.ACTION_DOWN, key, 1)))
+        assertTrue(guard.consume(android.view.KeyEvent(100L, 250L, android.view.KeyEvent.ACTION_UP, key, 0)))
+        assertTrue(!guard.consume(android.view.KeyEvent(300L, 300L, android.view.KeyEvent.ACTION_DOWN, key, 0)))
+    }
+
     @Test fun inactiveNeverStartsTheMaterialBackend() {
         compose.setContent {
             val material = rememberSidebarGpuMaterial(false, 90f)
