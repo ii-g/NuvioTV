@@ -144,6 +144,7 @@ internal fun ModernSidebarBlurPanel(
     val reveal = p
     val avatarScale = 1.5f - 0.5f * p
     val startPivot = if (LocalLayoutDirection.current == LayoutDirection.Rtl) 1f else 0f
+    val activeRoute = if (profileFocused) null else focusedRoute ?: selectedDrawerRoute
 
     Box(Modifier.fillMaxSize()) {
         Row(
@@ -191,8 +192,7 @@ internal fun ModernSidebarBlurPanel(
         drawerItems.forEachIndexed { index, item ->
             key(item.route) {
                 val rowY = listOffset + 82f + (54f + index * 76f) * listScale
-                val highlighted = focusedRoute == item.route ||
-                    (focusedRoute == null && !profileFocused && selectedDrawerRoute == item.route)
+                val highlighted = activeRoute == item.route
                 GlassNavigationItem(
                     label = item.label,
                     iconRes = item.iconRes,
@@ -213,8 +213,8 @@ internal fun ModernSidebarBlurPanel(
                     modifier = Modifier
                         .align(Alignment.TopStart)
                         .wrapContentSize(Alignment.TopStart, unbounded = true)
-                        .offset(x = ((listOffset + 20f + ((if (highlighted) 11f else 19f) - 20f) * listScale) * referenceScale).dp, y = (rowY * referenceScale).dp)
-                        .width(((if (highlighted) 336f else 320f) * referenceScale).dp)
+                        .offset(x = ((listOffset + 20f - 9f * listScale) * referenceScale).dp, y = (rowY * referenceScale).dp)
+                        .width((336f * referenceScale).dp)
                         .graphicsLayer {
                             alpha = reveal
                             scaleX = listScale
@@ -318,16 +318,28 @@ private fun GlassNavigationItem(
     onClick: () -> Unit
 ) {
     val shape = RoundedCornerShape(50)
-    val rowBackground = if (highlighted) GlassFocusedColor else Color.Transparent
-    val rowInk = if (highlighted) GlassFocusedInk else GlassIdleInk
-    val rowDisc = if (highlighted) Color(0xFFD1D1D6) else Color.White.copy(alpha = 0.10f)
+    var hasRowFocus by remember { mutableStateOf(false) }
+    val active = highlighted || hasRowFocus
+    val rowBackground = if (active) GlassFocusedColor else Color.Transparent
+    val rowInk = if (active) GlassFocusedInk else GlassIdleInk
+    val rowDisc = if (active) Color(0xFFD1D1D6) else Color.White.copy(alpha = 0.10f)
+    // Use a stable 336-unit focus slot and paint the actual capsule ourselves.
+    // The idle 320-unit row is inset by 8 on each side; content stays aligned.
+    val horizontalInset = (if (active) 0f else 8f) * referenceScale
     Card(
         onClick = onClick,
         modifier = modifier
             .height((66 * referenceScale).dp)
-            .onFocusChanged { onFocusChanged(it.hasFocus) }
+            .onFocusChanged {
+                hasRowFocus = it.isFocused || it.hasFocus
+                onFocusChanged(hasRowFocus)
+            }
             .focusProperties { canFocus = focusEnabled },
-        colors = CardDefaults.colors(containerColor = rowBackground, focusedContainerColor = rowBackground),
+        colors = CardDefaults.colors(
+            containerColor = Color.Transparent,
+            focusedContainerColor = Color.Transparent,
+            pressedContainerColor = Color.Transparent
+        ),
         border = CardDefaults.border(
             border = androidx.tv.material3.Border.None,
             focusedBorder = androidx.tv.material3.Border.None
@@ -344,7 +356,10 @@ private fun GlassNavigationItem(
                     role = Role.Tab
                     this.selected = selected
                 }
-                .padding(start = ((if (highlighted) 8f else 0f) * referenceScale).dp, end = ((if (highlighted) 24f else 16f) * referenceScale).dp),
+                .padding(horizontal = horizontalInset.dp)
+                .background(rowBackground, shape)
+                .padding(start = ((if (active) 8f else 0f) * referenceScale).dp,
+                    end = ((if (active) 24f else 16f) * referenceScale).dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
@@ -353,9 +368,9 @@ private fun GlassNavigationItem(
             ) {
                 Box(modifier = Modifier.size((44 * referenceScale).dp).background(rowDisc, CircleShape), contentAlignment = Alignment.Center) {
                 if (icon != null) {
-                    Icon(imageVector = icon, contentDescription = null, tint = rowInk, modifier = Modifier.size((21 * referenceScale).dp))
+                    Icon(imageVector = icon, contentDescription = null, tint = rowInk, modifier = Modifier.size((26 * referenceScale).dp))
                 } else if (iconRes != null) {
-                    Icon(painter = rememberRawSvgPainter(iconRes), contentDescription = null, tint = rowInk, modifier = Modifier.size((21 * referenceScale).dp))
+                    Icon(painter = rememberRawSvgPainter(iconRes), contentDescription = null, tint = rowInk, modifier = Modifier.size((26 * referenceScale).dp))
                 }
                 }
             }
@@ -364,7 +379,7 @@ private fun GlassNavigationItem(
                 text = label,
                 color = rowInk,
                 fontSize = (25 * referenceScale).sp,
-                fontWeight = FontWeight.Normal,
+                fontWeight = if (active) FontWeight.Medium else FontWeight.Normal,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f)
