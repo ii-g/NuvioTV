@@ -63,4 +63,29 @@ class SidebarGlRendererTest {
         }
     }
 
+    @Test
+    fun referenceDarkMaterialPreservesNeutralGrayAndAttenuatesWhite() {
+        val source = Bitmap.createBitmap(640, 360, Bitmap.Config.ARGB_8888)
+        try {
+            SidebarGlRenderer().use { gl ->
+                for ((gray, expected) in listOf(0 to 15, 128 to 79, 255 to 143)) {
+                    source.eraseColor(Color.rgb(gray, gray, gray))
+                    gl.prepare(source)
+                    val output = gl.render(0f, 0f, 1f, 1f, false)
+                    try {
+                        val pixel = output.getPixel(output.width / 2, output.height / 2)
+                        for (channel in listOf(Color.red(pixel), Color.green(pixel), Color.blue(pixel))) {
+                            assertTrue("Neutral input " + gray + ", expected " + expected + ", got " + channel,
+                                kotlin.math.abs(channel - expected) <= 3)
+                        }
+                    } finally {
+                        output.recycle()
+                    }
+                }
+            }
+        } finally {
+            source.recycle()
+        }
+    }
+
 }
