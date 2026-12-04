@@ -47,6 +47,8 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentSize
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -2062,11 +2064,7 @@ private fun ModernSidebarScaffold(
     val sidebarLabelAlpha = 1f
     val sidebarExpandProgress by sidebarTransition.animateFloat(
         transitionSpec = {
-            if (targetState) {
-                spring(dampingRatio = 0.88f, stiffness = 185f)
-            } else {
-                spring(dampingRatio = 0.90f, stiffness = 230f)
-            }
+            tween(durationMillis = if (targetState) 400 else 100, easing = FastOutSlowInEasing)
         },
         label = "sidebarExpandProgress"
     ) { expanded ->
@@ -2221,21 +2219,44 @@ private fun ModernSidebarScaffold(
         }
 
         if (showSidebar && (sidebarVisible || sidebarShowExpandedPanel)) {
-            val panelShape = RoundedCornerShape((52 * glassUnit).dp)
             val showExpandedPanel = isSidebarExpanded || sidebarShowExpandedPanel
+            val canShowCompactPill = !sidebarCollapsed && selectedDrawerRoute != Screen.Search.route
+            val showCompactPill = canShowCompactPill && sidebarShowCollapsedPill
+            val progress = sidebarExpandProgress.coerceIn(0f, 1f)
+            val iconOnly = isFloatingPillIconOnly && !keepFloatingPillExpanded
+            val density = LocalDensity.current
+            var pillWidthPx by remember(selectedDrawerItem.label, glassUnit) { mutableIntStateOf(0) }
+            val estimatedPillWidth = ((if (iconOnly) 60 else 89 + selectedDrawerItem.label.length * 14)
+                .coerceIn(60, 358) * glassUnit).dp
+            val pillWidth = if (pillWidthPx > 0) with(density) { pillWidthPx.toDp() }
+                .coerceIn((60 * glassUnit).dp, (358 * glassUnit).dp) else estimatedPillWidth
+            val expandedWidth = (358 * glassUnit).dp
+            val expandedHeight = ((140 + 72 * drawerItems.size + 4 * (drawerItems.size - 1).coerceAtLeast(0)) * glassUnit).dp
+            val compactHeight = (60 * glassUnit).dp
+            val inset = ((59f - 24f * progress) * glassUnit).dp
+            val glassWidth = pillWidth + (expandedWidth - pillWidth) * progress
+            val glassHeight = compactHeight + (expandedHeight - compactHeight) * progress
+            val glassShape = RoundedCornerShape(((30f + 22f * progress) * glassUnit).dp)
 
+            // One material surface owns both states; the children are content only.
+            if (showExpandedPanel || showCompactPill) {
+                Box(
+                    modifier = Modifier.align(Alignment.TopStart)
+                        .padding(start = inset, top = inset)
+                        .graphicsLayer { alpha = if (canShowCompactPill) 1f else sidebarSurfaceAlpha }
+                ) {
+                    Box(
+                        modifier = Modifier.width(glassWidth).height(glassHeight)
+                            .sidebarGlassSurface(glassShape, glassUnit, modernSidebarBlurEnabled,
+                                sidebarHazeState, opticalGlassEngine)
+                    ) {
             Box(
                 modifier = Modifier
                     .align(Alignment.TopStart)
-                    .width(openSidebarWidth)
-                    .padding(start = (35 * glassUnit).dp, top = (35 * glassUnit).dp, bottom = (35 * glassUnit).dp)
+                    .wrapContentSize(Alignment.TopStart, unbounded = true)
+                    .width(expandedWidth)
                     .graphicsLayer {
-                        val progress = sidebarExpandProgress
-                        alpha = sidebarSurfaceAlpha
-                        val s = 0.80f + 0.20f * progress.coerceIn(0f, 1f)
-                        scaleX = s
-                        scaleY = s
-                        transformOrigin = TransformOrigin(if (isRtl) 1f else 0f, 0f)
+                        alpha = ((sidebarExpandProgress - 0.45f) / 0.55f).coerceIn(0f, 1f)
                     }
                     .selectableGroup()
                     .onFocusChanged { sidebarHasFocus = it.hasFocus }
@@ -2296,10 +2317,6 @@ private fun ModernSidebarScaffold(
                         sidebarLabelAlpha = sidebarLabelAlpha,
                         sidebarIconScale = sidebarIconScale,
                         sidebarExpandProgress = sidebarExpandProgress,
-                        blurEnabled = modernSidebarBlurEnabled,
-                        sidebarHazeState = sidebarHazeState,
-                        opticalEngine = opticalGlassEngine,
-                        panelShape = panelShape,
                         referenceScale = glassUnit,
                         drawerItemFocusRequesters = drawerItemFocusRequesters,
                         onDrawerItemFocused = { focusedDrawerIndex = it },
@@ -2325,30 +2342,19 @@ private fun ModernSidebarScaffold(
                 }
             }
 
-            if (
-                !sidebarCollapsed &&
-                sidebarShowCollapsedPill &&
-                selectedDrawerRoute != Screen.Search.route
-            ) {
+            if (showCompactPill) {
                 CollapsedSidebarPill(
                     label = selectedDrawerItem.label,
                     iconRes = selectedDrawerItem.iconRes,
                     icon = selectedDrawerItem.icon,
                     referenceScale = glassUnit,
-                    iconOnly = isFloatingPillIconOnly && !keepFloatingPillExpanded,
-                    blurEnabled = modernSidebarBlurEnabled,
-                    hazeState = if (shouldApplySidebarHaze) sidebarHazeState else null,
-                    opticalEngine = opticalGlassEngine,
+                    iconOnly = iconOnly,
+                    onWidthChanged = { pillWidthPx = it },
                     modifier = Modifier
                         .align(Alignment.TopStart)
-                        .padding(start = (59 * glassUnit).dp, top = (59 * glassUnit).dp)
+                        .wrapContentSize(Alignment.TopStart, unbounded = true)
                         .graphicsLayer {
-                            val progress = sidebarExpandProgress.coerceIn(0f, 1f)
-                            alpha = 1f - progress
-                            val s = 0.9f + (0.1f * (1f - progress))
-                            scaleX = s
-                            scaleY = s
-                            transformOrigin = TransformOrigin(if (isRtl) 1f else 0f, 0f)
+                            alpha = (1f - sidebarExpandProgress / 0.45f).coerceIn(0f, 1f)
                         },
                     onExpand = {
                         isSidebarExpanded = true
@@ -2356,6 +2362,9 @@ private fun ModernSidebarScaffold(
                         pendingSidebarFocusRequest = true
                     }
                 )
+            }
+                    }
+                }
             }
         }
     }
@@ -2368,15 +2377,12 @@ private fun CollapsedSidebarPill(
     icon: ImageVector?,
     referenceScale: Float,
     iconOnly: Boolean,
-    blurEnabled: Boolean,
-    hazeState: HazeState? = null,
-    opticalEngine: SidebarGlassEngine,
+    onWidthChanged: (Int) -> Unit,
     modifier: Modifier = Modifier,
     onExpand: () -> Unit
 ) {
     // Nominal 1080p reference: 50-unit disc, 5-unit inset, 34-unit glyph,
     // 10-unit text gap and 24-unit trailing padding.
-    val pillShape = RoundedCornerShape(50)
     val discSize = (50 * referenceScale).dp
     val inset = (5 * referenceScale).dp
     Row(
@@ -2388,7 +2394,7 @@ private fun CollapsedSidebarPill(
                 contentDescription = label
             }
             .height((60 * referenceScale).dp)
-            .sidebarGlassSurface(pillShape, referenceScale, blurEnabled, hazeState, opticalEngine, compact = true)
+            .onSizeChanged { onWidthChanged(it.width) }
             .padding(horizontal = inset),
         verticalAlignment = Alignment.CenterVertically
     ) {
