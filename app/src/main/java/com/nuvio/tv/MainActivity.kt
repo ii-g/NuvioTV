@@ -201,6 +201,9 @@ import com.nuvio.tv.ui.membership.LocalMemberAccess
 import com.nuvio.tv.ui.screens.account.AuthQrSignInScreen
 import com.nuvio.tv.ui.screens.addon.EssentialAddonSetupScreen
 import com.nuvio.tv.ui.screens.profile.ProfileSelectionScreen
+import com.nuvio.tv.ui.screens.profile.SidebarProfilePinEntry
+import com.nuvio.tv.domain.model.UserProfile
+import com.nuvio.tv.data.local.ProfileLockStateDataStore
 import com.nuvio.tv.ui.theme.NuvioComponents
 import com.nuvio.tv.ui.theme.NuvioLayout
 import com.nuvio.tv.ui.theme.NuvioMotion
@@ -225,6 +228,9 @@ import dev.chrisbanes.haze.hazeSource
 import java.util.Locale
 import javax.inject.Inject
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
@@ -305,6 +311,9 @@ open class MainActivity : ComponentActivity() {
 
     @Inject
     lateinit var profileSyncService: ProfileSyncService
+
+    @Inject
+    lateinit var sidebarProfileLocks: ProfileLockStateDataStore
 
     @Inject
     lateinit var profileManager: ProfileManager
@@ -1247,6 +1256,69 @@ open class MainActivity : ComponentActivity() {
                             focusedSplashTheme = null
                             hasSelectedProfileThisSession = false
                         }
+                        var inlineSwitchBusy by remember { mutableStateOf(false) }
+                        var inlinePinTarget by remember { mutableStateOf<UserProfile?>(null) }
+                        var inlinePinError by remember { mutableStateOf<String?>(null) }
+                        val inlineProfiles = remember(profiles, avatarCatalog) {
+                            profiles.map { profile ->
+                                SidebarProfileChoice(
+                                    profile.id, profile.name, profile.avatarColorHex,
+                                    profile.avatarUrl?.takeIf { it.isNotBlank() }
+                                        ?: profile.avatarId?.let { avatarRepository.getAvatarImageUrl(it, avatarCatalog) }
+                                )
+                            }
+                        }
+                        val finishInlineSwitch: suspend (Int) -> Unit = { id ->
+                            check(profileManager.profiles.value.any { it.id == id })
+                            profileManager.setActiveProfile(id)
+                            withTimeout(10_000L) { profileManager.activeProfileId.first { it == id } }
+                            startupSession++
+                            profileSwitchedManually = true
+                            splashTriggered = false
+                            focusedSplashColor = null
+                            focusedSplashBgUrl = null
+                            focusedSplashCacheKey = null
+                            focusedSplashTheme = null
+                            hasSelectedProfileThisSession = true
+                            if (authManager.authState.value is AuthState.FullAccount) {
+                                startupSyncService.requestSyncNow()
+                            }
+                        }
+                        val onInlineProfileChoose: (Int) -> Unit = { id ->
+                            if (!inlineSwitchBusy && inlinePinTarget == null && id != activeProfileId) {
+                                inlineSwitchBusy = true
+                                lifecycleScope.launch {
+                                    try {
+                                        val requested = profileManager.profiles.value.firstOrNull { it.id == id }
+                                            ?: error("Profile no longer exists")
+                                        val account = authManager.authState.value
+                                        val lockStates = if (account is AuthState.FullAccount) {
+                                            // Refresh before selection; a failed check must never unlock a profile.
+                                            profileSyncService.pullProfileLockStates().getOrThrow().also {
+                                                sidebarProfileLocks.replaceAll(it)
+                                                profilePinStates = it
+                                            }
+                                        } else {
+                                            sidebarProfileLocks.pinEnabled.first()
+                                        }
+                                        check(authManager.authState.value == account)
+                                        if (lockStates[id] == true) {
+                                            inlinePinError = null
+                                            inlinePinTarget = requested
+                                        } else {
+                                            finishInlineSwitch(id)
+                                        }
+                                    } catch (cancel: CancellationException) {
+                                        throw cancel
+                                    } catch (error: Exception) {
+                                        Log.w("MainActivity", "Inline profile switch failed", error)
+                                        Toast.makeText(context, context.getString(R.string.profile_pin_verify_error), Toast.LENGTH_SHORT).show()
+                                    } finally {
+                                        inlineSwitchBusy = false
+                                    }
+                                }
+                            }
+                        }
                         Box(modifier = Modifier.fillMaxSize()) {
                             CompositionLocalProvider(LocalNavViewModelStoreOwner provides navViewModelStoreOwner) {
                                 if (modernSidebarEnabled) {
@@ -1268,7 +1340,11 @@ open class MainActivity : ComponentActivity() {
                                         activeProfileColorHex = activeProfile?.avatarColorHex ?: "#1E88E5",
                                         activeProfileAvatarImageUrl = activeProfileAvatarImageUrl,
                                         showProfileSelector = profiles.size > 1,
-                                        onSwitchProfile = handleSwitchProfile,
+                                        profileChoices = inlineProfiles,
+                                        activeProfileId = activeProfileId,
+                                        profileSwitchBusy = inlineSwitchBusy,
+                                        profilePinVisible = inlinePinTarget != null,
+                                        onProfileChoose = onInlineProfileChoose,
                                         onNavigate = { optimisticRoute = it },
                                         onExitApp = handleExitApp
                                     )
@@ -1292,6 +1368,48 @@ open class MainActivity : ComponentActivity() {
                                         onExitApp = handleExitApp
                                     )
                                 }
+                            }
+
+                            if (modernSidebarEnabled) inlinePinTarget?.let { target ->
+                                SidebarProfilePinEntry(
+                                    profile = target,
+                                    isWorking = inlineSwitchBusy,
+                                    errorMessage = inlinePinError,
+                                    onClearError = { inlinePinError = null },
+                                    onDismiss = {
+                                        if (!inlineSwitchBusy) {
+                                            inlinePinTarget = null
+                                            inlinePinError = null
+                                        }
+                                    },
+                                    onSubmit = { pin ->
+                                        if (!inlineSwitchBusy) {
+                                            inlineSwitchBusy = true
+                                            lifecycleScope.launch {
+                                                try {
+                                                    val account = authManager.authState.value
+                                                    val result = profileSyncService.verifyProfilePin(target.id, pin).getOrThrow()
+                                                    check(authManager.authState.value == account)
+                                                    if (result.unlocked) {
+                                                        finishInlineSwitch(target.id)
+                                                        inlinePinTarget = null
+                                                        inlinePinError = null
+                                                    } else {
+                                                        inlinePinError = if (result.retryAfterSeconds > 0)
+                                                            context.getString(R.string.profile_pin_locked, result.retryAfterSeconds)
+                                                        else context.getString(R.string.profile_pin_invalid)
+                                                    }
+                                                } catch (cancel: CancellationException) {
+                                                    throw cancel
+                                                } catch (error: Exception) {
+                                                    inlinePinError = context.getString(R.string.profile_pin_verify_error)
+                                                } finally {
+                                                    inlineSwitchBusy = false
+                                                }
+                                            }
+                                        }
+                                    }
+                                )
                             }
 
                             val autoNextOverlay by externalPlaybackTracker.autoNextOverlay.collectAsState()
@@ -1939,7 +2057,11 @@ private fun ModernSidebarScaffold(
     activeProfileColorHex: String,
     activeProfileAvatarImageUrl: String?,
     showProfileSelector: Boolean,
-    onSwitchProfile: () -> Unit,
+    profileChoices: List<SidebarProfileChoice>,
+    activeProfileId: Int,
+    profileSwitchBusy: Boolean,
+    profilePinVisible: Boolean,
+    onProfileChoose: (Int) -> Unit,
     onNavigate: (String) -> Unit,
     onExitApp: () -> Unit
 ) {
@@ -1955,6 +2077,16 @@ private fun ModernSidebarScaffold(
     val keyboardController = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
 
     var isSidebarExpanded by remember { mutableStateOf(false) }
+    var showProfilePicker by remember { mutableStateOf(false) }
+    val pickerFocusRequester = remember { FocusRequester() }
+    var captureReady by remember { mutableStateOf(false) }
+    LaunchedEffect(showSidebar, modernSidebarBlurEnabled) {
+        captureReady = false
+        if (showSidebar && modernSidebarBlurEnabled) {
+            delay(1800L)
+            captureReady = true
+        }
+    }
     var sidebarCollapsePending by remember { mutableStateOf(false) }
     var pendingContentFocusTransfer by remember { mutableStateOf(false) }
     var pendingSidebarFocusRequest by remember { mutableStateOf(false) }
@@ -1970,6 +2102,7 @@ private fun ModernSidebarScaffold(
 
     LaunchedEffect(showSidebar) {
         if (!showSidebar) {
+            showProfilePicker = false
             isSidebarExpanded = false
             sidebarCollapsePending = false
             pendingContentFocusTransfer = false
@@ -1999,15 +2132,18 @@ private fun ModernSidebarScaffold(
         }
     }
 
-    BackHandler(enabled = currentRoute in rootRoutes && !isSidebarExpanded && !sidebarCollapsePending) {
+    BackHandler(enabled = !profilePinVisible && currentRoute in rootRoutes && !isSidebarExpanded && !sidebarCollapsePending) {
         isSidebarExpanded = true
         sidebarCollapsePending = false
         pendingSidebarFocusRequest = true
     }
 
-    BackHandler(enabled = currentRoute in rootRoutes && isSidebarExpanded && !sidebarCollapsePending) {
-        if (longPressBackHeld.value) return@BackHandler
-        onExitApp()
+    BackHandler(enabled = !profilePinVisible && currentRoute in rootRoutes && isSidebarExpanded && !sidebarCollapsePending) {
+        if (longPressBackHeld.value || profileSwitchBusy) return@BackHandler
+        if (showProfilePicker) {
+            showProfilePicker = false
+            pendingSidebarFocusRequest = true
+        } else onExitApp()
     }
 
     LaunchedEffect(sidebarCollapsePending, isSidebarExpanded, showSidebar) {
@@ -2019,21 +2155,30 @@ private fun ModernSidebarScaffold(
             return@LaunchedEffect
         }
         // The reference starts its closing spring immediately.
+        showProfilePicker = false
         isSidebarExpanded = false
         sidebarCollapsePending = false
     }
 
     // Reference expanded-menu inactivity timeout. Compact visibility follows content navigation.
-    LaunchedEffect(isSidebarExpanded, showSidebar, focusedDrawerIndex, sidebarActivityTick) {
-        if (!showSidebar || !isSidebarExpanded) return@LaunchedEffect
+    LaunchedEffect(isSidebarExpanded, showSidebar, focusedDrawerIndex, sidebarActivityTick, showProfilePicker, profilePinVisible) {
+        if (!showSidebar || !isSidebarExpanded || showProfilePicker || profilePinVisible) return@LaunchedEffect
         delay(60_000L)
         pendingContentFocusTransfer = true
         sidebarCollapsePending = true
     }
 
     val sidebarHazeState = remember { HazeState() }
-    val shouldApplySidebarHaze = showSidebar && modernSidebarBlurEnabled &&
-        android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S
+    val profilePickerProgress by animateFloatAsState(
+        targetValue = if (showProfilePicker) 1f else 0f,
+        animationSpec = tween(180, easing = FastOutSlowInEasing), label = "profilePicker"
+    )
+    LaunchedEffect(showProfilePicker, profilePinVisible, isSidebarExpanded) {
+        if (showProfilePicker && !profilePinVisible && isSidebarExpanded) {
+            repeat(2) { withFrameNanos { } }
+            runCatching { pickerFocusRequester.requestFocus() }
+        }
+    }
     val canShowCompactPill = !sidebarCollapsed && selectedDrawerRoute != Screen.Search.route
     var lastVisibleMenuState by remember { mutableStateOf(GlassMenuState.Pill) }
     val target = when {
@@ -2099,8 +2244,10 @@ private fun ModernSidebarScaffold(
     val sidebarBlocksContentKeys by remember { derivedStateOf { sidebarExpandProgress > 0.2f } }
     val showGlass = showSidebar && (isSidebarExpanded || backgroundOpacity > 0.001f ||
         sidebarExpandProgress > 0.001f || pillOpacity > 0.001f || target == GlassMenuState.Pill)
-    val useOpticalGlass = modernSidebarBlurEnabled && showGlass
+    val useOpticalGlass = captureReady && modernSidebarBlurEnabled && showGlass && !profilePinVisible
     val opticalGlassEngine = rememberSidebarGlassEngine(useOpticalGlass, pauseCapture = transition.isRunning)
+    val shouldApplySidebarHaze = useOpticalGlass && opticalGlassEngine.failed &&
+        android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S
 
     LaunchedEffect(isSidebarExpanded, sidebarCollapsePending, pendingContentFocusTransfer, showSidebar) {
         if (!showSidebar || !pendingContentFocusTransfer || isSidebarExpanded || sidebarCollapsePending) {
@@ -2132,7 +2279,7 @@ private fun ModernSidebarScaffold(
         drawerItems = drawerItems,
         selectedDrawerRoute = selectedDrawerRoute,
         drawerItemFocusRequesters = drawerItemFocusRequesters,
-        sidebarOwnsFocus = showSidebar && isSidebarExpanded && !sidebarCollapsePending,
+        sidebarOwnsFocus = showSidebar && isSidebarExpanded && !sidebarCollapsePending && !showProfilePicker && !profilePinVisible,
         sidebarHasFocus = sidebarHasFocus
     )
 
@@ -2241,8 +2388,10 @@ private fun ModernSidebarScaffold(
             val compactOpacity = pillOpacity.coerceIn(0f, 1f)
             val materialOpacity = backgroundOpacity.coerceIn(0f, 1f)
             val visualScale = 0.8f + 0.2f * pillScaleProgress.coerceIn(0f, 1f)
-            val expandedHeight = (136f + 66f * drawerItems.size +
+            val navigationHeight = (136f + 66f * drawerItems.size +
                 10f * (drawerItems.size - 1).coerceAtLeast(0) + 19f).coerceAtMost(1010f)
+            val pickerHeight = (94f + 76f * profileChoices.size).coerceAtMost(1010f)
+            val expandedHeight = navigationHeight + (pickerHeight - navigationHeight) * profilePickerProgress
             val inset = ((59f - 24f * progress) * glassUnit).dp
             val glassWidth = (animatedWidth.coerceIn(60f, 358f) * glassUnit).dp
             val glassHeight = ((60f + (expandedHeight - 60f) * progress) * glassUnit).dp
@@ -2266,7 +2415,7 @@ private fun ModernSidebarScaffold(
                                 scaleY = visualScale
                                 transformOrigin = TransformOrigin.Center
                             }
-                            .sidebarGlassSurface(glassShape, glassUnit, modernSidebarBlurEnabled,
+                            .sidebarGlassSurface(glassShape, glassUnit, captureReady && modernSidebarBlurEnabled,
                                 sidebarHazeState, opticalGlassEngine)
                     )
                     Box(
@@ -2278,6 +2427,21 @@ private fun ModernSidebarScaffold(
                             return@onPreviewKeyEvent false
                         }
                         sidebarActivityTick++
+                        if (showProfilePicker) {
+                            val collapseKey = if (isRtl) Key.DirectionLeft else Key.DirectionRight
+                            when (keyEvent.key) {
+                                collapseKey -> {
+                                    if (!profileSwitchBusy && !profilePinVisible) {
+                                        showProfilePicker = false
+                                        pendingSidebarFocusRequest = true
+                                    }
+                                    return@onPreviewKeyEvent true
+                                }
+                                Key.DirectionUp -> { focusManager.moveFocus(FocusDirection.Up); return@onPreviewKeyEvent true }
+                                Key.DirectionDown -> { focusManager.moveFocus(FocusDirection.Down); return@onPreviewKeyEvent true }
+                                else -> return@onPreviewKeyEvent false
+                            }
+                        }
                         when (keyEvent.key) {
                             Key.DirectionUp -> {
                                 if (focusedDrawerIndex == sidebarTopBoundaryIndex) {
@@ -2323,10 +2487,12 @@ private fun ModernSidebarScaffold(
                         }
                     }
                     ) {
+                    if (profilePickerProgress < 0.999f) {
+                    Box(Modifier.fillMaxSize().graphicsLayer { alpha = 1f - profilePickerProgress }) {
                     ModernSidebarBlurPanel(
                         drawerItems = drawerItems,
                         selectedDrawerRoute = selectedDrawerRoute,
-                        keepSidebarFocusDuringCollapse = keepSidebarFocusDuringCollapse,
+                        keepSidebarFocusDuringCollapse = keepSidebarFocusDuringCollapse && !showProfilePicker && !profilePinVisible,
                         sidebarExpandProgress = sidebarExpandProgress,
                         listScale = (glassWidth.value / (358f * glassUnit)).coerceIn(0.1f, 1f),
                         listOffset = listOffset,
@@ -2350,8 +2516,36 @@ private fun ModernSidebarScaffold(
                         activeProfileColorHex = activeProfileColorHex,
                         activeProfileAvatarImageUrl = activeProfileAvatarImageUrl,
                         showProfileSelector = showProfileSelector,
-                        onSwitchProfile = onSwitchProfile
+                        onSwitchProfile = {
+                            showProfilePicker = true
+                            pendingSidebarFocusRequest = false
+                        }
                     )
+                    }
+                    }
+                    if (showProfilePicker || profilePickerProgress > 0.001f) {
+                        SidebarProfilePicker(
+                            profiles = profileChoices,
+                            activeId = activeProfileId,
+                            referenceScale = glassUnit,
+                            opacity = profilePickerProgress,
+                            enabled = showProfilePicker && isSidebarExpanded && !profilePinVisible,
+                            switching = profileSwitchBusy,
+                            focusRequester = pickerFocusRequester,
+                            onChoose = { id ->
+                                if (id == activeProfileId) {
+                                    showProfilePicker = false
+                                    pendingSidebarFocusRequest = true
+                                } else onProfileChoose(id)
+                            },
+                            onBack = {
+                                if (!profileSwitchBusy) {
+                                    showProfilePicker = false
+                                    pendingSidebarFocusRequest = true
+                                }
+                            }
+                        )
+                    }
                     if (compactOpacity > 0.001f) {
                         SidebarCompactContent(
                             item = selectedDrawerItem,
