@@ -367,6 +367,7 @@ open class MainActivity : ComponentActivity() {
     private val pendingLaunchIntent = MutableStateFlow<Intent?>(null)
 
     private lateinit var jankStats: JankStats
+    private val sidebarPerf = SidebarFrameDiagnostics()
 
     /** Activity-level launcher for external video players. Survives all navigation changes. */
     private val externalPlayerLauncher = registerForActivityResult(
@@ -402,6 +403,7 @@ open class MainActivity : ComponentActivity() {
         installSplashScreen()
         super.onCreate(savedInstanceState)
         isFirstResumeAfterCreate = true
+        sidebarPerf.mark("activity_create")
         window?.setBackgroundDrawable(ColorDrawable(android.graphics.Color.TRANSPARENT))
 
         // Wire the Activity-level launcher to the tracker
@@ -1108,11 +1110,13 @@ open class MainActivity : ComponentActivity() {
                     }
 
                     val view = LocalView.current
-                    LaunchedEffect(currentRoute) {
+                    LaunchedEffect(currentRoute, modernSidebarEnabled, hideBuiltInHeadersForFloatingPill) {
                         val holder = PerformanceMetricsState.getHolderForHierarchy(view)
-                        if (currentRoute != null) {
-                            holder.state?.putState("Screen", currentRoute)
-                        }
+                        if (currentRoute != null) holder.state?.putState("Screen", currentRoute)
+                        holder.state?.putState("SidebarMode", if (modernSidebarEnabled) "modern" else "legacy")
+                        holder.state?.putState("BuiltInHeaders", if (hideBuiltInHeadersForFloatingPill) "hidden" else "visible")
+                        sidebarPerf.mark("route=" + (currentRoute?.substringBefore('/')?.substringBefore('?') ?: "initial") +
+                            " mode=" + if (modernSidebarEnabled) "modern" else "legacy")
                     }
 
                     LaunchedEffect(discoverLocation, currentRoute) {
@@ -1347,6 +1351,7 @@ open class MainActivity : ComponentActivity() {
                                         profilePinVisible = inlinePinTarget != null,
                                         onProfileChoose = onInlineProfileChoose,
                                         onAddProfile = { navController.navigate(Screen.ManageProfiles.route) },
+                                        diagnostics = sidebarPerf,
                                         onNavigate = { optimisticRoute = it },
                                         onExitApp = handleExitApp
                                     )
@@ -1495,11 +1500,10 @@ open class MainActivity : ComponentActivity() {
         }
 
         jankStats = JankStats.createAndTrack(window) { frameData ->
-            if (frameData.isJank) {
-                Log.w(
-                    "JankStats",
-                    "JANK: ${frameData.frameDurationUiNanos / 1_000_000}ms | states: ${frameData.states}"
-                )
+            if (BuildConfig.IS_DEBUG_BUILD) {
+                sidebarPerf.frame(frameData.frameDurationUiNanos, frameData.isJank)
+            } else if (frameData.isJank) {
+                Log.w("JankStats", "JANK: ${frameData.frameDurationUiNanos / 1_000_000}ms | states: ${frameData.states}")
             }
         }
     }
@@ -1508,6 +1512,7 @@ open class MainActivity : ComponentActivity() {
         super.onResume()
         ambientIdleController.dismiss()
         if (::jankStats.isInitialized) jankStats.isTrackingEnabled = true
+        sidebarPerf.mark("activity_resume")
         memberAccessRepository.refreshIfStale()
         lifecycleScope.launch {
             deviceSessionRegistration.requestForegroundRegistration()
@@ -1546,6 +1551,7 @@ open class MainActivity : ComponentActivity() {
     override fun onPause() {
         super.onPause()
         if (::jankStats.isInitialized) jankStats.isTrackingEnabled = false
+        sidebarPerf.flush()
     }
 
     // Intercept Back at the Activity level, before any Compose BackHandler, so the auto-next loader
@@ -2065,6 +2071,7 @@ private fun ModernSidebarScaffold(
     profilePinVisible: Boolean,
     onProfileChoose: (Int) -> Unit,
     onAddProfile: () -> Unit,
+    diagnostics: SidebarFrameDiagnostics,
     onNavigate: (String) -> Unit,
     onExitApp: () -> Unit
 ) {
@@ -2262,6 +2269,21 @@ private fun ModernSidebarScaffold(
         radiusPx = with(density) { (SidebarMaterialMath.REFERENCE_RADIUS * glassUnit).dp.toPx() }
     )
 
+    val diagnosticView = LocalView.current
+    val diagnosticPhase = when {
+        !showSidebar -> "hidden"
+        showProfilePicker -> "profiles"
+        isSidebarExpanded -> "expanded"
+        transition.isRunning -> "transition"
+        target == GlassMenuState.Pill -> "compact_idle"
+        else -> "hidden"
+    }
+    LaunchedEffect(diagnosticPhase, gpuMaterialActive) {
+        val state = PerformanceMetricsState.getHolderForHierarchy(diagnosticView).state
+        state?.putState("SidebarPhase", diagnosticPhase)
+        state?.putState("SidebarGPU", if (gpuMaterialActive) "requested" else "off")
+        diagnostics.mark("phase=$diagnosticPhase gpuRequested=$gpuMaterialActive backend=${gpuMaterial != null}")
+    }
 
     LaunchedEffect(isSidebarExpanded, sidebarCollapsePending, pendingContentFocusTransfer, showSidebar) {
         if (!showSidebar || !pendingContentFocusTransfer || isSidebarExpanded || sidebarCollapsePending) {
@@ -2393,7 +2415,35 @@ private fun ModernSidebarScaffold(
             }
         }
 
-        if (showGlass) {
+        // Idle pill is a small static sibling of the content. Do not allocate
+        // shadow/render layers or compose a focusable full menu when idle.
+        val idleCompact = showSidebar && target == GlassMenuState.Pill &&
+            !transition.isRunning && !showProfilePicker && profilePickerProgress <= 0.005f
+        if (idleCompact) {
+            val shape = RoundedCornerShape((30 * glassUnit).dp)
+            Box(
+                Modifier.align(Alignment.TopStart)
+                    .padding(start = (59 * glassUnit).dp, top = (59 * glassUnit).dp)
+                    .width((compactWidth * glassUnit).dp)
+                    .height((60 * glassUnit).dp)
+                    .clip(shape)
+                    .background(Color(0xFF3B444C), shape)
+                    .border(glassUnit.dp, Color.White.copy(alpha = 0.10f), shape)
+            ) {
+                SidebarCompactContent(
+                    item = compactItem, referenceScale = glassUnit,
+                    opacity = 1f, contentFade = 1f, scale = 1f,
+                    pivotX = if (isRtl) 1f else 0f, pivotY = 0.5f,
+                    static = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    onExpand = {
+                        isSidebarExpanded = true
+                        sidebarCollapsePending = false
+                        pendingSidebarFocusRequest = true
+                    }
+                )
+            }
+        } else if (showGlass) {
             val progress = sidebarExpandProgress.coerceIn(0f, 1f)
             val compactOpacity = pillOpacity.coerceIn(0f, 1f)
             val materialOpacity = backgroundOpacity.coerceIn(0f, 1f)
