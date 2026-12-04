@@ -38,6 +38,8 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -141,6 +143,7 @@ internal fun ModernSidebarBlurPanel(
     val p = sidebarExpandProgress.coerceIn(0f, 1f)
     val reveal = p
     val avatarScale = 1.5f - 0.5f * p
+    val startPivot = if (LocalLayoutDirection.current == LayoutDirection.Rtl) 1f else 0f
 
     Box(Modifier.fillMaxSize()) {
         Row(
@@ -194,7 +197,7 @@ internal fun ModernSidebarBlurPanel(
                     label = item.label,
                     iconRes = item.iconRes,
                     icon = item.icon,
-                    referenceScale = referenceScale * listScale,
+                    referenceScale = referenceScale,
                     selected = selectedDrawerRoute == item.route,
                     highlighted = highlighted,
                     focusEnabled = focusEnabled,
@@ -211,8 +214,13 @@ internal fun ModernSidebarBlurPanel(
                         .align(Alignment.TopStart)
                         .wrapContentSize(Alignment.TopStart, unbounded = true)
                         .offset(x = ((listOffset + 20f + ((if (highlighted) 11f else 19f) - 20f) * listScale) * referenceScale).dp, y = (rowY * referenceScale).dp)
-                        .width(((if (highlighted) 336f else 320f) * referenceScale * listScale).dp)
-                        .graphicsLayer { alpha = reveal }
+                        .width(((if (highlighted) 336f else 320f) * referenceScale).dp)
+                        .graphicsLayer {
+                            alpha = reveal
+                            scaleX = listScale
+                            scaleY = listScale
+                            transformOrigin = TransformOrigin(startPivot, 0f)
+                        }
                         .focusRequester(drawerItemFocusRequesters.getValue(item.route))
                 )
             }
@@ -269,7 +277,7 @@ internal fun SidebarCompactContent(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f).graphicsLayer {
-                alpha = ((contentFade - 0.70f) / 0.30f).coerceIn(0f, 1f)
+                alpha = contentFade.coerceIn(0f, 1f)
             }
         )
     }
