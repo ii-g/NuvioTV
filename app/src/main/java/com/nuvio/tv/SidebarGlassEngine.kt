@@ -78,7 +78,7 @@ internal class SidebarGlassEngine(private val layer: GraphicsLayer) {
     fun sourceModifier(): Modifier = Modifier
         .onGloballyPositioned { source = it; updateRegion() }
         .drawWithContent {
-            if (failed) drawContent()
+            if (failed || (pauseCapture && frame != null)) drawContent()
             else {
                 layer.record { this@drawWithContent.drawContent() }
                 drawLayer(layer)
@@ -98,9 +98,9 @@ internal class SidebarGlassEngine(private val layer: GraphicsLayer) {
                     delay(80)
                     continue
                 }
-                // Keep an existing material frame while the overlay moves; the crop
-                // still follows the surface every frame. Never delay the first frame.
-                if (pauseCapture && frame != null) {
+                // Do not read back a full-screen bitmap during animation, including first capture.
+                // The material fallback remains visible until the transition settles.
+                if (pauseCapture) {
                     delay(32)
                     continue
                 }
