@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.offset
@@ -143,9 +144,10 @@ internal fun ModernSidebarBlurPanel(
     val reveal = ((p - 0.20f) / 0.80f).coerceIn(0f, 1f)
     fun mix(from: Float, to: Float, fraction: Float = p): Float = from + (to - from) * fraction
 
-    Box(Modifier.fillMaxWidth()) {
+    Box(Modifier.fillMaxSize()) {
         Row(
             modifier = Modifier
+                .wrapContentSize(Alignment.TopStart, unbounded = true)
                 .offset(x = (34 * referenceScale).dp, y = (20 * referenceScale).dp)
                 .width((290 * referenceScale).dp)
                 .height((50 * referenceScale).dp)
