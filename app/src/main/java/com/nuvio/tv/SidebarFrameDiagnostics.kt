@@ -53,3 +53,11 @@ internal class SidebarFrameDiagnostics {
         maxNs = 0L
     }
 }
+
+
+/** Perfetto section markers on the executing thread; no extra work when not tracing. */
+internal inline fun <T> sidebarTrace(name: String, block: () -> T): T {
+    if (!BuildConfig.IS_DEBUG_BUILD) return block()
+    android.os.Trace.beginSection(name)
+    return try { block() } finally { android.os.Trace.endSection() }
+}
