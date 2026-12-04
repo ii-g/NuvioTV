@@ -1945,7 +1945,7 @@ private fun ModernSidebarScaffold(
     val sidebarTokens = NuvioComponents.tokens.sidebar
     val collapsedSidebarWidth = if (sidebarCollapsed) NuvioTheme.spacing.none else sidebarTokens.collapsedWidth
     val configuration = LocalConfiguration.current
-    val glassUnit = minOf(configuration.screenWidthDp / 1920f, configuration.screenHeightDp / 1080f)
+    val glassUnit = kotlin.math.sqrt((configuration.screenWidthDp / 1920f) * (configuration.screenHeightDp / 1080f))
         .coerceAtLeast(0.1f)
     val openSidebarWidth = (393 * glassUnit).dp
 
@@ -1961,8 +1961,8 @@ private fun ModernSidebarScaffold(
     var pendingSidebarFocusRequest by remember { mutableStateOf(false) }
     var sidebarHasFocus by remember { mutableStateOf(false) }
     var focusedDrawerIndex by remember { mutableStateOf(-1) }
-    var isFloatingPillIconOnly by remember { mutableStateOf(false) }
-    var pillExpandRequestCount by remember { mutableIntStateOf(0) }
+    var isFloatingPillHidden by remember { mutableStateOf(false) }
+    var sidebarActivityTick by remember { mutableIntStateOf(0) }
     val keepFloatingPillExpanded = false
     val keepSidebarFocusDuringCollapse =
         isSidebarExpanded || sidebarCollapsePending || pendingContentFocusTransfer
@@ -1975,7 +1975,7 @@ private fun ModernSidebarScaffold(
             sidebarCollapsePending = false
             pendingContentFocusTransfer = false
             pendingSidebarFocusRequest = false
-            isFloatingPillIconOnly = false
+            isFloatingPillHidden = false
         }
     }
 
@@ -1988,15 +1988,15 @@ private fun ModernSidebarScaffold(
 
     LaunchedEffect(keepFloatingPillExpanded, showSidebar) {
         if (!showSidebar || keepFloatingPillExpanded) {
-            isFloatingPillIconOnly = false
+            isFloatingPillHidden = false
         }
     }
 
     // Expand pill label briefly after navigating to a different root route
     LaunchedEffect(selectedDrawerRoute) {
         if (showSidebar && !isSidebarExpanded) {
-            isFloatingPillIconOnly = false
-            pillExpandRequestCount++
+            isFloatingPillHidden = false
+            sidebarActivityTick++
         }
     }
 
@@ -2024,19 +2024,12 @@ private fun ModernSidebarScaffold(
         sidebarCollapsePending = false
     }
 
-    // Auto-collapse the expanded sidebar after a short period of inactivity.
-    // The timer resets every time focus moves between drawer items, so the
-
-    // Auto-collapse the floating pill back to icon-only when the user reveals
-    // its label (DPAD UP from content) and then leaves it idle. The DPAD DOWN
-    // path already collapses it instantly, this just covers the case where the
-    // user releases UP and walks away.
-    LaunchedEffect(isFloatingPillIconOnly, keepFloatingPillExpanded, showSidebar, isSidebarExpanded, pillExpandRequestCount) {
-        if (!showSidebar || isFloatingPillIconOnly || keepFloatingPillExpanded || isSidebarExpanded) {
-            return@LaunchedEffect
-        }
-        delay(SIDEBAR_AUTO_COLLAPSE_DELAY_MS)
-        isFloatingPillIconOnly = true
+    // Reference expanded-menu inactivity timeout. Compact visibility follows content navigation.
+    LaunchedEffect(isSidebarExpanded, showSidebar, focusedDrawerIndex, sidebarActivityTick) {
+        if (!showSidebar || !isSidebarExpanded) return@LaunchedEffect
+        delay(60_000L)
+        pendingContentFocusTransfer = true
+        sidebarCollapsePending = true
     }
 
     val sidebarVisible = showSidebar && (isSidebarExpanded || !sidebarCollapsed)
@@ -2065,7 +2058,7 @@ private fun ModernSidebarScaffold(
     val sidebarLabelAlpha = 1f
     val sidebarExpandProgress by sidebarTransition.animateFloat(
         transitionSpec = {
-            tween(durationMillis = if (targetState) 400 else 100, easing = FastOutSlowInEasing)
+            spring(dampingRatio = 0.919f, stiffness = 185f, visibilityThreshold = 0.001f)
         },
         label = "sidebarExpandProgress"
     ) { expanded ->
@@ -2076,8 +2069,14 @@ private fun ModernSidebarScaffold(
     val sidebarBlocksContentKeys by remember { derivedStateOf { sidebarExpandProgress > 0.2f } }
     val sidebarShowExpandedPanel by remember { derivedStateOf { sidebarExpandProgress > 0.01f } }
     val sidebarShowCollapsedPill by remember { derivedStateOf { sidebarExpandProgress < 0.98f } }
+    val canShowCompactPill = !sidebarCollapsed && selectedDrawerRoute != Screen.Search.route
+    val compactVisibility by animateFloatAsState(
+        targetValue = if (canShowCompactPill && !isFloatingPillHidden) 1f else 0f,
+        animationSpec = spring(dampingRatio = 0.919f, stiffness = 185f, visibilityThreshold = 0.001f),
+        label = "compactVisibility"
+    )
     val useOpticalGlass = modernSidebarBlurEnabled && showSidebar &&
-        (isSidebarExpanded || sidebarShowExpandedPanel || (!sidebarCollapsed && selectedDrawerRoute != Screen.Search.route))
+        (isSidebarExpanded || sidebarShowExpandedPanel || compactVisibility > 0.01f)
     val opticalGlassEngine = rememberSidebarGlassEngine(useOpticalGlass)
 
     val sidebarIconScale = 1f
@@ -2181,10 +2180,10 @@ private fun ModernSidebarScaffold(
                     if (showSidebar && !isSidebarExpanded && keyEvent.type == KeyEventType.KeyDown) {
                         if (!keepFloatingPillExpanded) {
                             when (keyEvent.key) {
-                                Key.DirectionDown -> isFloatingPillIconOnly = true
+                                Key.DirectionDown -> isFloatingPillHidden = true
                                 Key.DirectionUp -> {
-                                    isFloatingPillIconOnly = false
-                                    pillExpandRequestCount++
+                                    isFloatingPillHidden = false
+                                    sidebarActivityTick++
                                 }
                                 else -> Unit
                             }
@@ -2220,36 +2219,34 @@ private fun ModernSidebarScaffold(
         }
 
         if (showSidebar && (sidebarVisible || sidebarShowExpandedPanel)) {
-            val canShowCompactPill = !sidebarCollapsed && selectedDrawerRoute != Screen.Search.route
             val progress = sidebarExpandProgress.coerceIn(0f, 1f)
-            val iconOnly = isFloatingPillIconOnly && !keepFloatingPillExpanded
-            val compactLabelProgress by animateFloatAsState(
-                targetValue = if (iconOnly) 0f else 1f,
-                animationSpec = tween(180, easing = FastOutSlowInEasing),
-                label = "compactLabelMorph"
-            )
+            val pillVisibility = compactVisibility.coerceIn(0f, 1f)
             val textMeasurer = rememberTextMeasurer()
             val density = LocalDensity.current
             val labelPx = textMeasurer.measure(
                 text = AnnotatedString(selectedDrawerItem.label),
-                style = TextStyle(fontSize = (28 * glassUnit).sp, fontWeight = FontWeight.Medium),
+                style = TextStyle(fontSize = (29 * glassUnit).sp, fontWeight = FontWeight.Bold),
                 maxLines = 1,
                 softWrap = false
             ).size.width
             val labelUnits = with(density) { labelPx.toDp().value } / glassUnit.coerceAtLeast(0.01f)
-            val compactWidth = (60f + (labelUnits + 29f) * compactLabelProgress).coerceIn(60f, 328f)
-            val expandedHeight = 140f + 72f * drawerItems.size + 4f * (drawerItems.size - 1).coerceAtLeast(0)
+            val compactWidth = (89f + labelUnits).coerceIn(89f, 358f)
+            val expandedHeight = (136f + 66f * drawerItems.size +
+                10f * (drawerItems.size - 1).coerceAtLeast(0) + 19f).coerceAtMost(1010f)
             val inset = ((59f - 24f * progress) * glassUnit).dp
-            val glassWidth = ((compactWidth + (358f - compactWidth) * progress) * glassUnit).dp
+            val fromWidth = 250f + (compactWidth - 250f) * pillVisibility
+            val glassWidth = ((fromWidth + (358f - fromWidth) * progress) * glassUnit).dp
             val glassHeight = ((60f + (expandedHeight - 60f) * progress) * glassUnit).dp
             val glassShape = RoundedCornerShape(((30f + 22f * progress) * glassUnit).dp)
+            val surfaceOpacity = progress + (1f - progress) * pillVisibility
+            val pillOpacity = (1f - progress) * pillVisibility
 
-            // One surface and one persistent keyed content tree for both states.
-            if (canShowCompactPill || isSidebarExpanded || sidebarShowExpandedPanel) {
+            // Reference: one background with independently animated compact and list content.
+            if (surfaceOpacity > 0.001f || isSidebarExpanded) {
                 Box(
                     modifier = Modifier.align(Alignment.TopStart)
                         .padding(start = inset, top = inset)
-                        .graphicsLayer { alpha = if (canShowCompactPill) 1f else sidebarSurfaceAlpha }
+                        .graphicsLayer { alpha = surfaceOpacity.coerceIn(0f, 1f) }
                 ) {
                     Box(
                         modifier = Modifier.width(glassWidth).height(glassHeight)
@@ -2261,6 +2258,7 @@ private fun ModernSidebarScaffold(
                         if (!isSidebarExpanded || keyEvent.type != KeyEventType.KeyDown) {
                             return@onPreviewKeyEvent false
                         }
+                        sidebarActivityTick++
                         when (keyEvent.key) {
                             Key.DirectionUp -> {
                                 if (focusedDrawerIndex == sidebarTopBoundaryIndex) {
@@ -2310,14 +2308,6 @@ private fun ModernSidebarScaffold(
                         drawerItems = drawerItems,
                         selectedDrawerRoute = selectedDrawerRoute,
                         keepSidebarFocusDuringCollapse = keepSidebarFocusDuringCollapse,
-                        compactRoute = selectedDrawerItem.route,
-                        compactLabelProgress = compactLabelProgress,
-                        compactWidth = compactWidth,
-                        onExpand = {
-                            isSidebarExpanded = true
-                            sidebarCollapsePending = false
-                            pendingSidebarFocusRequest = true
-                        },
                         sidebarExpandProgress = sidebarExpandProgress,
                         referenceScale = glassUnit,
                         drawerItemFocusRequesters = drawerItemFocusRequesters,
@@ -2341,6 +2331,20 @@ private fun ModernSidebarScaffold(
                         showProfileSelector = showProfileSelector,
                         onSwitchProfile = onSwitchProfile
                     )
+                    if (pillOpacity > 0.001f) {
+                        SidebarCompactContent(
+                            item = selectedDrawerItem,
+                            referenceScale = glassUnit,
+                            opacity = pillOpacity,
+                            scale = 0.8f + 0.2f * pillVisibility,
+                            modifier = Modifier.align(Alignment.TopStart).width((compactWidth * glassUnit).dp),
+                            onExpand = {
+                                isSidebarExpanded = true
+                                sidebarCollapsePending = false
+                                pendingSidebarFocusRequest = true
+                            }
+                        )
+                    }
                     }
                 }
             }
