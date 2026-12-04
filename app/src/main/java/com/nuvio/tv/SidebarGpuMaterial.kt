@@ -176,7 +176,11 @@ internal class SidebarGpuMaterial(
             }
         }
 
-    fun DrawScope.drawBackdrop(target: LayoutCoordinates?, panel: GraphicsLayer) {
+    internal data class PanelCrop(val sourceSize: IntSize, val reduced: IntSize, val panelSize: IntSize,
+        val start: Offset, val extent: Offset)
+    internal class PanelCache { var crop: PanelCrop? = null }
+
+    fun DrawScope.drawBackdrop(target: LayoutCoordinates?, panel: GraphicsLayer, cache: PanelCache) {
         val source = sourceCoordinates?.takeIf { it.isAttached } ?: return
         val destination = target?.takeIf { it.isAttached } ?: return
         val layer = finalLayer ?: return
@@ -196,6 +200,8 @@ internal class SidebarGpuMaterial(
         val sy = size.height / extent.y
         val panelSize = IntSize(size.width.roundToInt().coerceAtLeast(1), size.height.roundToInt().coerceAtLeast(1))
         try {
+            val crop = PanelCrop(sourceSize, reduced, panelSize, start, extent)
+            if (cache.crop != crop) {
             panel.renderEffect = materialEffect
             panel.clip = true
             panel.compositingStrategy = CompositingStrategy.Offscreen
@@ -211,6 +217,8 @@ internal class SidebarGpuMaterial(
                     }
                 }
             }
+            }
+            cache.crop = crop
             }
             drawLayer(panel)
         } catch (error: RuntimeException) {
@@ -250,11 +258,12 @@ internal fun Modifier.sidebarGpuSource(engine: SidebarGpuMaterial?, active: Bool
 internal fun Modifier.sidebarGpuBackdrop(engine: SidebarGpuMaterial?): Modifier {
     if (engine == null) return this
     val panel = rememberGraphicsLayer()
+    val cache = remember(engine, panel) { SidebarGpuMaterial.PanelCache() }
     var coordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
     return this
         .onGloballyPositioned { coordinates = it }
         .drawWithContent {
-            with(engine) { drawBackdrop(coordinates, panel) }
+            with(engine) { drawBackdrop(coordinates, panel, cache) }
             drawContent()
         }
 }
