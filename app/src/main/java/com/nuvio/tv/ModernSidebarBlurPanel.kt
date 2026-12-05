@@ -101,6 +101,28 @@ internal fun Modifier.sidebarGlassSurface(
         .border((referenceScale).dp, rim, shape)
 }
 
+/** The same material node is retained while its container changes geometry. */
+@Composable
+internal fun SidebarMorphSurface(
+    modifier: Modifier = Modifier,
+    shape: RoundedCornerShape,
+    referenceScale: Float,
+    opacity: Float,
+    scale: Float,
+    material: SidebarGpuMaterial?
+) {
+    Box(
+        modifier = modifier
+            .graphicsLayer {
+                alpha = opacity.coerceIn(0f, 1f)
+                scaleX = scale
+                scaleY = scale
+                transformOrigin = TransformOrigin.Center
+            }
+            .sidebarGlassSurface(shape, referenceScale, material)
+    )
+}
+
 /** Shared material surface is owned by the scaffold. List and compact title
  * have independent synchronized opacity and scale, following the reference states. */
 @Composable
@@ -224,20 +246,20 @@ internal fun SidebarCompactContent(
     pivotX: Float,
     pivotY: Float,
     modifier: Modifier = Modifier,
-    static: Boolean = false,
+    interactive: Boolean,
     onExpand: () -> Unit
 ) {
     Row(
         modifier = modifier
             .height((60 * referenceScale).dp)
-            .then(if (static) Modifier else Modifier.graphicsLayer {
+            .graphicsLayer {
                 alpha = opacity.coerceIn(0f, 1f)
                 scaleX = scale
                 scaleY = scale
                 transformOrigin = TransformOrigin(pivotX, pivotY)
-            })
+            }
             .focusProperties { canFocus = false }
-            .clickable(enabled = opacity > 0.95f, onClick = onExpand)
+            .clickable(enabled = interactive && opacity > 0.95f, onClick = onExpand)
             .padding(start = (5 * referenceScale).dp, end = (24 * referenceScale).dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -262,9 +284,9 @@ internal fun SidebarCompactContent(
             fontWeight = FontWeight.Bold,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f).then(if (static) Modifier else Modifier.graphicsLayer {
+            modifier = Modifier.weight(1f).graphicsLayer {
                 alpha = contentFade.coerceIn(0f, 1f)
-            })
+            }
         )
     }
 }
