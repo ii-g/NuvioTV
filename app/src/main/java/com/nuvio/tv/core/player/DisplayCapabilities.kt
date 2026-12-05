@@ -38,11 +38,14 @@ object DisplayCapabilities {
         }
     }
 
-    fun detect(activity: Activity): Snapshot {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
+    fun detect(activity: Activity): Snapshot = detect(activity.window?.decorView?.display)
+
+    // Display is obtained from the View on the main thread; querying modes
+    // and deriving the diagnostic snapshot need not block first layout.
+    fun detect(display: Display?): Snapshot {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M || display == null) {
             return Snapshot.Unknown
         }
-        val display = activity.window?.decorView?.display ?: return Snapshot.Unknown
         val modes = display.supportedModes.toList()
         val current = display.mode
         val (afr, res) = deriveSupport(modes, current.modeId)
