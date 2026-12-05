@@ -4,6 +4,7 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -22,6 +23,12 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.tv.material3.LocalTextStyle
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -235,6 +242,26 @@ internal fun ModernSidebarBlurPanel(
     }
 }
 
+/** Measure exactly the same style and rounded pixel geometry that the Row uses. */
+@Composable
+internal fun sidebarCompactTextStyle(referenceScale: Float): TextStyle =
+    LocalTextStyle.current.copy(fontSize = (29 * referenceScale).sp, fontWeight = FontWeight.Bold)
+
+@Composable
+internal fun sidebarCompactWidth(label: String, referenceScale: Float): Float {
+    val style = sidebarCompactTextStyle(referenceScale)
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    return remember(label, referenceScale, style, measurer, density) {
+        val textWidth = measurer.measure(label, style = style, maxLines = 1, softWrap = false).size.width
+        with(density) {
+            val chromePx = listOf(5f, 50f, 10f, 24f).sumOf { (it * referenceScale).dp.roundToPx() }
+            // Protect against rounding when the animated DP width is laid out.
+            (textWidth + chromePx + 2).toDp().value / referenceScale
+        }
+    }
+}
+
 /** Compact content uses the same glass background as the expanded list. */
 @Composable
 internal fun SidebarCompactContent(
@@ -247,6 +274,7 @@ internal fun SidebarCompactContent(
     pivotY: Float,
     modifier: Modifier = Modifier,
     interactive: Boolean,
+    onTextLayout: (TextLayoutResult) -> Unit = {},
     onExpand: () -> Unit
 ) {
     Row(
@@ -280,8 +308,8 @@ internal fun SidebarCompactContent(
         Text(
             text = item.label,
             color = Color.White,
-            fontSize = (29 * referenceScale).sp,
-            fontWeight = FontWeight.Bold,
+            style = sidebarCompactTextStyle(referenceScale),
+            onTextLayout = onTextLayout,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f).graphicsLayer {
@@ -493,8 +521,10 @@ internal fun SidebarProfilePicker(
     referenceScale: Float,
     opacity: Float,
     enabled: Boolean,
+    interactive: Boolean = enabled,
     switching: Boolean,
     focusRequester: FocusRequester,
+    onGridFocusChanged: (Boolean) -> Unit = {},
     onChoose: (Int) -> Unit,
     onAddProfile: () -> Unit
 ) {
@@ -504,7 +534,8 @@ internal fun SidebarProfilePicker(
     }
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     Column(
-        Modifier.fillMaxSize().padding(horizontal = (24 * referenceScale).dp, vertical = (24 * referenceScale).dp),
+        Modifier.fillMaxSize().onFocusChanged { onGridFocusChanged(it.hasFocus) }
+            .focusGroup().padding(horizontal = (24 * referenceScale).dp, vertical = (24 * referenceScale).dp),
         verticalArrangement = Arrangement.spacedBy((18 * referenceScale).dp)
     ) {
         entries.chunked(2).forEachIndexed { row, pair ->
@@ -530,12 +561,14 @@ internal fun SidebarProfilePicker(
                                     up = requesters.getOrNull(index - 2) ?: FocusRequester.Cancel
                                     down = requesters.getOrNull(index + 2) ?: FocusRequester.Cancel
                                 }
-                                .clickable(enabled = enabled && !switching) {
-                                    if (profile == null) onAddProfile() else onChoose(profile.id)
+                                .clickable(enabled = enabled) {
+                                    if (interactive && !switching) {
+                                        if (profile == null) onAddProfile() else onChoose(profile.id)
+                                    }
                                 }
                         ) {
                             Column(
-                                Modifier.fillMaxSize().graphicsLayer { alpha = opacity.coerceIn(0f, 1f) }
+                                Modifier.fillMaxSize().graphicsLayer { alpha = opacity.coerceIn(0f, 1f); compositingStrategy = CompositingStrategy.ModulateAlpha }
                                     .semantics { selected = profile?.id == activeId },
                                 horizontalAlignment = Alignment.CenterHorizontally
                             ) {
