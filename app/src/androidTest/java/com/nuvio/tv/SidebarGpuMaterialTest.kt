@@ -282,9 +282,10 @@ class SidebarGpuMaterialTest {
     fun movingPanelSamplesBothAxesWithoutStaleBackdrop() {
         val moveRight = mutableStateOf(false)
         val moveDown = mutableStateOf(false)
+        var engine: SidebarGpuMaterial? = null
         compose.setContent {
             val material = rememberSidebarGpuMaterial(true, 12f)
-            SideEffect { assertNotNull(material) }
+            SideEffect { engine = material; assertNotNull(material) }
             Box(Modifier.size(240.dp, 240.dp)) {
                 Column(Modifier.fillMaxSize().then(material?.sourceModifier() ?: Modifier)) {
                     Row(Modifier.fillMaxWidth().weight(1f)) {
@@ -309,6 +310,9 @@ class SidebarGpuMaterialTest {
             return pixels[pixels.width / 2, pixels.height / 2]
         }
         val red = sample()
+        if (Build.VERSION.SDK_INT >= 33) {
+            compose.runOnIdle { assertTrue("API 33 must exercise the separate blur axes, not silently pass with the platform fallback", engine?.usesSeparateReferenceAxes == true) }
+        }
         assertTrue("Top left must be red: $red", red.red > 0.4f && red.red > red.green && red.red > red.blue)
         compose.runOnIdle { moveRight.value = true }
         val green = sample()
