@@ -91,9 +91,12 @@ class SidebarGpuMaterialTest {
                 CompositionLocalProvider(LocalLayoutDirection provides
                     if (rtl.value) LayoutDirection.Rtl else LayoutDirection.Ltr) {
                     val scale = .5f
-                    val width = sidebarCompactWidth(label.value, scale)
+                    val switching = label.value.contains("Profile", ignoreCase = true) ||
+                        label.value.contains("profil", ignoreCase = true) ||
+                        label.value.contains("ملف")
+                    val width = sidebarCompactWidth(label.value, scale, switching)
                     SidebarCompactContent(
-                        item = DrawerItem("test", label.value),
+                        item = DrawerItem(if (switching) "profilePicker" else "test", label.value),
                         referenceScale = scale,
                         opacity = 1f, contentFade = 1f, scale = 1f,
                         pivotX = if (rtl.value) 1f else 0f, pivotY = .5f,
@@ -116,6 +119,17 @@ class SidebarGpuMaterialTest {
             compose.waitForIdle()
             compose.runOnIdle { assertTrue("Label must fit: $text", !overflow) }
         }
+    }
+
+    @Test fun referenceGeometryFitsBothPillAndExpandedEndpoints() {
+        assertEquals(180f, sidebarReferenceWidth(0f, 1f, 180f), .001f)
+        assertEquals(269f, sidebarReferenceWidth(.5f, .5f, 180f), .001f)
+        assertEquals(358f, sidebarReferenceWidth(1f, 0f, 180f), .001f)
+        assertEquals(250f, sidebarReferenceWidth(0f, 0f, 180f), .001f)
+        assertEquals(440f, sidebarReferenceWidth(0f, 1f, 440f), .001f)
+        assertEquals(384f, sidebarProfileGridWidth(4), .001f)
+        assertEquals(470f, sidebarProfileGridHeight(4), .001f)
+        assertEquals(688f, sidebarProfileGridHeight(6), .001f)
     }
 
     @Test fun pickerRetainsFocusDuringReturnWithoutInvokingProfileAction() {
