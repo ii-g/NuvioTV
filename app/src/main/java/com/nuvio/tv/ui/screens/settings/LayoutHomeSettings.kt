@@ -46,6 +46,7 @@ import com.nuvio.tv.R
 import com.nuvio.tv.domain.model.DiscoverLocation
 import com.nuvio.tv.domain.model.HomeImdbRatingsVisibility
 import com.nuvio.tv.domain.model.HomeLayout
+import com.nuvio.tv.supportsModernSidebarBlur
 import com.nuvio.tv.ui.components.ClassicLayoutPreview
 import com.nuvio.tv.ui.components.GridLayoutPreview
 import com.nuvio.tv.ui.components.ModernLayoutPreview
@@ -227,7 +228,7 @@ internal fun LayoutSidebarSection(
         onToggle = { onEvent(LayoutSettingsEvent.SetModernSidebarEnabled(!uiState.modernSidebarEnabled)) }
     )
     if (uiState.modernSidebarEnabled) {
-        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+        if (supportsModernSidebarBlur) {
             SettingsToggleRow(
                 title = stringResource(R.string.layout_modern_sidebar_blur),
                 subtitle = stringResource(R.string.layout_modern_sidebar_blur_sub),

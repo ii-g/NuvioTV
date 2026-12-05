@@ -5,6 +5,7 @@ import android.graphics.RenderEffect as NativeEffect
 import android.graphics.RuntimeShader
 import android.graphics.Shader
 import android.os.Build
+import androidx.annotation.ChecksSdkIntAtLeast
 import androidx.annotation.RequiresApi
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
@@ -250,9 +251,13 @@ internal class SidebarGpuMaterial(
     }
 }
 
+@get:ChecksSdkIntAtLeast(api = Build.VERSION_CODES.S)
+internal val supportsModernSidebarBlur: Boolean
+    get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+
 @Composable
 internal fun rememberSidebarGpuMaterial(active: Boolean, radiusPx: Float): SidebarGpuMaterial? {
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return null
+    if (!supportsModernSidebarBlur) return null
     var initialized by remember { mutableStateOf(false) }
     if (active && !initialized) SideEffect { initialized = true }
     if (!active && !initialized) return null
