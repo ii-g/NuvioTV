@@ -187,6 +187,64 @@ class SidebarGpuMaterialTest {
         assertTrue("Bottom left must be blue: $blue", blue.blue > 0.4f && blue.blue > blue.red && blue.blue > blue.green)
     }
 
+    @Test fun capsuleAndExpandedMenuUseSameMaterialThroughoutMorph() {
+        val progress = mutableStateOf(0f)
+        val sourceColor = mutableStateOf(Color.Red)
+        var engine: SidebarGpuMaterial? = null
+        compose.setContent {
+            // Keep the live source enabled in both visible states.
+            val material = rememberSidebarGpuMaterial(true, 12f)
+            SideEffect { engine = material }
+            Box(Modifier.size(240.dp, 220.dp)) {
+                Box(Modifier.fillMaxSize().sidebarGpuSource(material, true)
+                    .background(sourceColor.value))
+                val p = progress.value
+                SidebarMorphSurface(
+                    modifier = Modifier.offset(20.dp, 20.dp)
+                        .size((100f + 100f * p).dp, (60f + 100f * p).dp)
+                        .testTag("morphMaterial"),
+                    shape = androidx.compose.foundation.shape.RoundedCornerShape((30f + 22f * p).dp),
+                    referenceScale = 1f,
+                    opacity = 1f,
+                    scale = 1f,
+                    material = material
+                )
+            }
+        }
+        fun sample(): Color {
+            compose.waitForIdle()
+            val pixels = compose.onNodeWithTag("morphMaterial").captureToImage().toPixelMap()
+            return pixels[pixels.width / 2, pixels.height / 2]
+        }
+        val capsule = sample()
+        val originalEngine = compose.runOnIdle { engine }
+        val records = compose.runOnIdle { engine?.pyramidRecordCount }
+        if (Build.VERSION.SDK_INT >= 31) {
+            assertNotNull(originalEngine)
+            assertTrue("Capsule must use red backdrop, not fixed gray: $capsule",
+                capsule.red > 0.4f && capsule.red > capsule.blue && capsule.green < 0.2f)
+        } else {
+            assertNull(originalEngine)
+        }
+        for (p in listOf(.25f, .5f, 1f, .5f, .25f, 0f)) {
+            compose.runOnIdle { progress.value = p }
+            val actual = sample()
+            assertEquals("Red at progress $p", capsule.red, actual.red, .04f)
+            assertEquals("Green at progress $p", capsule.green, actual.green, .04f)
+            assertEquals("Blue at progress $p", capsule.blue, actual.blue, .04f)
+            compose.runOnIdle {
+                assertTrue(engine === originalEngine)
+                assertEquals(records, engine?.pyramidRecordCount)
+            }
+        }
+        if (Build.VERSION.SDK_INT >= 31) {
+            compose.runOnIdle { sourceColor.value = Color.Blue }
+            val blue = sample()
+            assertTrue("Closed capsule must follow live source: $blue",
+                blue.blue > .4f && blue.blue > blue.red && blue.green < .2f)
+        }
+    }
+
     @Test @SdkSuppress(minSdkVersion = 31)
     fun reusedGpuNodesFollowLiveSourceAndDoNotRenderWhileIdle() {
         val active = mutableStateOf(false)
