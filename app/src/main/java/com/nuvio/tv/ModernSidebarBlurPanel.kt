@@ -164,8 +164,8 @@ internal fun ModernSidebarBlurPanel(
         Row(
             modifier = Modifier
                 .wrapContentSize(Alignment.TopStart, unbounded = true)
-                .offset(x = ((25f + listOffset) * referenceScale).dp, y = ((22f + listOffset) * referenceScale).dp)
-                .width(((358f * listScale - listOffset - 50f).coerceAtLeast(1f) * referenceScale).dp)
+                .offset(x = ((29f + listOffset) * referenceScale).dp, y = ((24f + listOffset) * referenceScale).dp)
+                .width(((358f * listScale - listOffset - 58f).coerceAtLeast(1f) * referenceScale).dp)
                 .height((60 * referenceScale).dp)
                 .graphicsLayer { alpha = reveal },
             verticalAlignment = Alignment.CenterVertically
@@ -227,8 +227,8 @@ internal fun ModernSidebarBlurPanel(
                     modifier = Modifier
                         .align(Alignment.TopStart)
                         .wrapContentSize(Alignment.TopStart, unbounded = true)
-                        .offset(x = ((listOffset + 20f - 9f * listScale) * referenceScale).dp, y = (rowY * referenceScale).dp)
-                        .width((336f * referenceScale).dp)
+                        .offset(x = ((listOffset + 19f) * referenceScale).dp, y = (rowY * referenceScale).dp)
+                        .width((320f * referenceScale).dp)
                         .graphicsLayer {
                             alpha = reveal
                             scaleX = listScale
