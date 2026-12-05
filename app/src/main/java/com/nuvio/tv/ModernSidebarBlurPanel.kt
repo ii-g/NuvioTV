@@ -447,10 +447,10 @@ private fun GlassProfileItem(
 ) {
     var focused by remember { mutableStateOf(false) }
     val textAlignment = if (LocalLayoutDirection.current == LayoutDirection.Rtl) TextAlign.Right else TextAlign.Left
-    val ring by animateColorAsState(
-        targetValue = if (focused) Color.White else Color.Transparent,
-        animationSpec = tween(100),
-        label = "glassAvatarRing"
+    val focusAmount by animateFloatAsState(
+        targetValue = if (focused) 1f else 0f,
+        animationSpec = tween(if (focused) 85 else 230),
+        label = "glassAvatarFocus"
     )
     Card(
         onClick = onClick,
@@ -475,13 +475,11 @@ private fun GlassProfileItem(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
-                modifier = Modifier.size((50 * referenceScale).dp)
+                modifier = Modifier.size((58 * referenceScale).dp)
                     .graphicsLayer {
-                        val focusZoom = if (focused) 58f / 50f else 1f
-                        scaleX = avatarScale * focusZoom
-                        scaleY = avatarScale * focusZoom
-                    }
-                    .border((5 * referenceScale).dp, ring, CircleShape),
+                        scaleX = avatarScale
+                        scaleY = avatarScale
+                    },
                 contentAlignment = Alignment.Center
             ) {
                 ProfileAvatarCircle(
@@ -489,8 +487,18 @@ private fun GlassProfileItem(
                     size = (50 * referenceScale).dp,
                     avatarImageUrl = profileAvatarImageUrl, imageCrossfade = false
                 )
+                // Separate ring, entirely outside the 50-unit image. Its outer
+                // diameter is 58, so zoom never magnifies the border thickness.
+                Canvas(Modifier.fillMaxSize()) {
+                    val ringWidth = 4f * referenceScale.dp.toPx()
+                    drawCircle(
+                        color = Color.White.copy(alpha = focusAmount.coerceIn(0f, 1f)),
+                        radius = size.minDimension / 2f - ringWidth / 2f,
+                        style = androidx.compose.ui.graphics.drawscope.Stroke(ringWidth)
+                    )
+                }
             }
-            Spacer(Modifier.width((12 * referenceScale).dp))
+            Spacer(Modifier.width((8 * referenceScale).dp))
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.Center) {
                 Text(
                     text = profileName, color = GlassIdleInk,
