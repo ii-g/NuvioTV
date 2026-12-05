@@ -90,6 +90,7 @@ internal object SidebarMaterialMath {
 internal class SidebarGpuMaterial(
     private val sourceLayer: GraphicsLayer,
     private val pyramid: List<GraphicsLayer>,
+    private val horizontalBlurLayer: GraphicsLayer,
     private val blurredLayer: GraphicsLayer,
     private val radius: Float,
     private val materialEffect: RenderEffect
@@ -100,6 +101,8 @@ internal class SidebarGpuMaterial(
     private var finalSize by mutableStateOf(IntSize.Zero)
     private var sizes = emptyList<IntSize>()
     private var failed by mutableStateOf(false)
+    internal var usesSeparateReferenceAxes = false
+        private set
     internal var pyramidRecordCount = 0
         private set
     private var sourceRecorded = false
@@ -135,9 +138,8 @@ internal class SidebarGpuMaterial(
                     sizes = SidebarMaterialMath.sizes(dimensions.width, dimensions.height, radius)
                     if (sizes.isEmpty()) return@drawWithContent
                     pyramid.forEach { it.renderEffect = null }
-                    // Keep all downsampling targets free of effects. The final
-                    // blur runs in a dedicated, untransformed reduced-size node.
-                    blurredLayer.renderEffect = SidebarGpuEffects.positionStableBlur()
+                    // Effects run only on the final reduced-size targets, never on
+                    // a full-screen scene or an individually expanding panel.
                 // The display lists reference child nodes, not copied pixels. Record
                 // their fixed geometry once per source size, not on every draw.
                 var input = sourceLayer
@@ -157,11 +159,30 @@ internal class SidebarGpuMaterial(
                     inputSize = outputSize
                 }
                 val reducedInput = input
+                val axes = SidebarGpuEffects.separateReferenceAxes(inputSize)
+                usesSeparateReferenceAxes = axes != null
+                val finalInput = if (axes != null) {
+                    // Do not chain RuntimeShader effects on one RenderNode. Each
+                    // axis gets a separately clipped, untransformed input.
+                    horizontalBlurLayer.compositingStrategy = CompositingStrategy.Offscreen
+                    horizontalBlurLayer.clip = true
+                    horizontalBlurLayer.renderEffect = axes.first
+                    horizontalBlurLayer.record(size = inputSize) {
+                        drawRect(Color.Black)
+                        drawLayer(reducedInput)
+                    }
+                    blurredLayer.renderEffect = axes.second
+                    horizontalBlurLayer
+                } else {
+                    horizontalBlurLayer.renderEffect = null
+                    blurredLayer.renderEffect = SidebarGpuEffects.positionStableBlur()
+                    reducedInput
+                }
                 blurredLayer.compositingStrategy = CompositingStrategy.Offscreen
                 blurredLayer.clip = true
                 blurredLayer.record(size = inputSize) {
                     drawRect(Color.Black)
-                    drawLayer(reducedInput)
+                    drawLayer(finalInput)
                 }
                 finalSize = inputSize
                 pyramidRecordCount++
@@ -239,9 +260,10 @@ internal fun rememberSidebarGpuMaterial(active: Boolean, radiusPx: Float): Sideb
     val levels = listOf(rememberGraphicsLayer(), rememberGraphicsLayer(), rememberGraphicsLayer(),
         rememberGraphicsLayer(), rememberGraphicsLayer(), rememberGraphicsLayer(), rememberGraphicsLayer(),
         rememberGraphicsLayer())
+    val horizontal = rememberGraphicsLayer()
     val blurred = rememberGraphicsLayer()
     return remember(source, radiusPx) {
-        runCatching { SidebarGpuMaterial(source, levels, blurred, radiusPx, SidebarGpuEffects.material()) }
+        runCatching { SidebarGpuMaterial(source, levels, horizontal, blurred, radiusPx, SidebarGpuEffects.material()) }
             .onFailure { android.util.Log.w("NuvioSidebarGPU", "Unable to initialize material", it) }
             .getOrNull()
     }
@@ -270,11 +292,17 @@ internal fun Modifier.sidebarGpuBackdrop(engine: SidebarGpuMaterial?): Modifier 
 
 @RequiresApi(31)
 internal object SidebarGpuEffects {
-    // The custom chained AGSL blur clipped shader coordinates to a logical
-    // reduced-size rectangle. On API 33 the rendered result sampled the wrong
-    // part of the scene. Use the platform's position-aware clamp until a
-    // separate custom blur passes spatial instrumentation, not just compilation.
+    // Keep the position-stable platform fallback for API 31/32 and shader
+    // creation failures. API 33+ now uses two independent reduced-size nodes,
+    // whose spatial output is covered by the existing quadrant tests.
     fun positionStableBlur(): RenderEffect = platformBlur().asComposeRenderEffect()
+
+    fun separateReferenceAxes(size: IntSize): Pair<RenderEffect, RenderEffect>? {
+        if (Build.VERSION.SDK_INT < 33) return null
+        return runCatching {
+            Api33.axis(size, true).asComposeRenderEffect() to Api33.axis(size, false).asComposeRenderEffect()
+        }.onFailure { android.util.Log.w("NuvioSidebarGPU", "Reference axes unsupported; using platform blur", it) }.getOrNull()
+    }
 
     fun blur(size: IntSize): RenderEffect {
         val native = if (Build.VERSION.SDK_INT >= 33) {
@@ -312,7 +340,7 @@ internal object SidebarGpuEffects {
     private object Api33 {
         // Explicit integer taps: RuntimeShader input filtering is not guaranteed
         // to reproduce GL's bilinear tap pairing on every Android driver.
-        private fun axis(size: IntSize, horizontal: Boolean): NativeEffect {
+        fun axis(size: IntSize, horizontal: Boolean): NativeEffect {
             val weights = SidebarMaterialMath.gaussianWeights()
             val taps = (-4..4).joinToString("\n") { i ->
                 val x = if (horizontal) i else 0
