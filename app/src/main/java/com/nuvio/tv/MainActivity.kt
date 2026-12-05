@@ -248,6 +248,23 @@ val LocalSidebarExpanded = compositionLocalOf { false }
 val LocalRootContentInset = compositionLocalOf { 0.dp }
 val LocalContentFocusRequester = compositionLocalOf { FocusRequester.Default }
 
+internal class SidebarProfileBackGesture {
+    private var downTime: Long? = null
+
+    fun consume(event: KeyEvent, action: (() -> Unit)?): Boolean {
+        if (event.keyCode != KeyEvent.KEYCODE_BACK) return false
+        if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+            downTime = if (action != null) event.downTime else null
+        }
+        if (downTime != event.downTime) return false
+        if (event.action == KeyEvent.ACTION_UP) {
+            downTime = null
+            if (!event.isCanceled) action?.invoke()
+        }
+        return true
+    }
+}
+
 internal class SidebarCloseKeyGuard {
     private var keyCode = -1
     private var downTime = -1L
@@ -1608,7 +1625,7 @@ open class MainActivity : ComponentActivity() {
 
     private val ambientIdleController = AmbientIdleController()
     private var sidebarProfileBackAction: (() -> Unit)? = null
-    private var sidebarProfileBackDownTime: Long? = null
+    private val sidebarProfileBackGesture = SidebarProfileBackGesture()
 
     override fun onUserInteraction() {
         super.onUserInteraction()
@@ -1633,18 +1650,7 @@ open class MainActivity : ComponentActivity() {
             return true
         }
         // Own a complete hardware Back gesture before destination BackHandlers.
-        if (event.keyCode == KeyEvent.KEYCODE_BACK) {
-            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
-                sidebarProfileBackDownTime = if (sidebarProfileBackAction != null) event.downTime else null
-            }
-            if (sidebarProfileBackDownTime == event.downTime) {
-                if (event.action == KeyEvent.ACTION_UP) {
-                    sidebarProfileBackDownTime = null
-                    if (!event.isCanceled) sidebarProfileBackAction?.invoke()
-                }
-                return true
-            }
-        }
+        if (sidebarProfileBackGesture.consume(event, sidebarProfileBackAction)) return true
         return super.dispatchKeyEvent(event)
     }
 
@@ -2251,7 +2257,7 @@ private fun ModernSidebarScaffold(
     }
 
     // Reference expanded-menu inactivity timeout. Compact visibility follows content navigation.
-    LaunchedEffect(isSidebarExpanded, showSidebar, focusedDrawerIndex, sidebarActivityTick, showProfilePicker, profilePinVisible) {
+    LaunchedEffect(isSidebarExpanded, showSidebar, focusedDrawerIndex, sidebarActivityTick, profileOverlayOwnsFocus, profilePinVisible) {
         if (!showSidebar || !isSidebarExpanded || profileOverlayOwnsFocus || profilePinVisible) return@LaunchedEffect
         delay(60_000L)
         pendingContentFocusTransfer = true
@@ -2387,7 +2393,7 @@ private fun ModernSidebarScaffold(
         closingProfilesToContent = false
     }
 
-    LaunchedEffect(isSidebarExpanded, pendingSidebarFocusRequest, showSidebar, selectedDrawerRoute) {
+    LaunchedEffect(isSidebarExpanded, pendingSidebarFocusRequest, showSidebar, selectedDrawerRoute, returningFromProfiles) {
         if (!showSidebar || !pendingSidebarFocusRequest || !isSidebarExpanded) {
             return@LaunchedEffect
         }
@@ -2408,10 +2414,19 @@ private fun ModernSidebarScaffold(
                 return@LaunchedEffect
             }
         }
-        // Recovery is still confined to a menu item, never to the underlying screen.
-        if (returningFromProfiles && runCatching {
-                drawerItemFocusRequesters[targetRoute]?.requestFocus() == true
-            }.getOrDefault(false)) returningFromProfiles = false
+        // During handoff, retain ownership until the menu accepts focus.
+        if (returningFromProfiles) {
+            while (returningFromProfiles && isSidebarExpanded) {
+                withFrameNanos { }
+                val moved = runCatching { requester.requestFocus() }.getOrDefault(false) ||
+                    runCatching { drawerItemFocusRequesters[targetRoute]?.requestFocus() == true }.getOrDefault(false)
+                if (moved || sidebarHasFocus) {
+                    returningFromProfiles = false
+                    break
+                }
+                delay(50)
+            }
+        }
         pendingSidebarFocusRequest = false
     }
 
