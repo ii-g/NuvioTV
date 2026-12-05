@@ -24,6 +24,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.foundation.Canvas
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -90,19 +94,15 @@ internal data class SidebarProfileChoice(val id: Int, val name: String, val colo
 internal fun Modifier.sidebarGlassSurface(
     shape: RoundedCornerShape,
     referenceScale: Float,
-    gpuMaterial: SidebarGpuMaterial?
+    gpuMaterial: SidebarGpuMaterial?,
+    shadowOpacity: Float = 0.4f
 ): Modifier {
-    val tint = remember {
-        Brush.verticalGradient(listOf(Color(0xFF414B54), Color(0xFF343B42)))
-    }
-    val rim = remember {
-        Brush.verticalGradient(
-            listOf(Color.White.copy(alpha = 0.15f), Color.White.copy(alpha = 0.07f), Color.White.copy(alpha = 0.12f))
-        )
-    }
+    // Dark SystemGray5 / hairline tokens measured from the reference default theme.
+    val tint = Color(0xFF363638)
+    val rim = Color.White.copy(alpha = 0.08f)
     return this
         .shadow((48 * referenceScale).dp, shape, clip = false,
-            ambientColor = Color.Black.copy(alpha = 0.40f), spotColor = Color.Black.copy(alpha = 0.40f))
+            ambientColor = Color.Black.copy(alpha = shadowOpacity), spotColor = Color.Black.copy(alpha = shadowOpacity))
         .clip(shape)
         .background(tint, shape)
         .sidebarGpuBackdrop(gpuMaterial)
@@ -188,7 +188,7 @@ internal fun ModernSidebarBlurPanel(
                 )
             } else if (activeProfileName.isNotEmpty()) {
                 Row(modifier = Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-                    ProfileAvatarCircle(name = activeProfileName, colorHex = activeProfileColorHex, size = (46 * referenceScale).dp, avatarImageUrl = activeProfileAvatarImageUrl, imageCrossfade = false, modifier = Modifier.graphicsLayer { scaleX = avatarScale; scaleY = avatarScale })
+                    ProfileAvatarCircle(name = activeProfileName, colorHex = activeProfileColorHex, size = (50 * referenceScale).dp, avatarImageUrl = activeProfileAvatarImageUrl, imageCrossfade = false, modifier = Modifier.graphicsLayer { scaleX = avatarScale; scaleY = avatarScale })
                     Spacer(Modifier.width((12 * referenceScale).dp))
                     Text(text = activeProfileName, color = GlassIdleInk, fontSize = (25 * referenceScale).sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = if (startPivot == 1f) TextAlign.Right else TextAlign.Left, modifier = Modifier.weight(1f))
                 }
@@ -245,12 +245,17 @@ internal fun ModernSidebarBlurPanel(
 
 /** Measure exactly the same style and rounded pixel geometry that the Row uses. */
 @Composable
-internal fun sidebarCompactTextStyle(referenceScale: Float): TextStyle =
-    LocalTextStyle.current.copy(fontSize = (29 * referenceScale).sp, fontWeight = FontWeight.Bold)
+internal fun sidebarCompactTextStyle(referenceScale: Float, switchingProfile: Boolean = false): TextStyle =
+    LocalTextStyle.current.copy(
+        fontSize = ((if (switchingProfile) 25f else 29f) * referenceScale).sp,
+        fontWeight = if (switchingProfile) FontWeight.Normal else FontWeight.Bold,
+        letterSpacing = ((if (switchingProfile) .15f else .4f) * referenceScale).sp,
+        lineHeight = ((if (switchingProfile) 32f else 36f) * referenceScale).sp
+    )
 
 @Composable
-internal fun sidebarCompactWidth(label: String, referenceScale: Float): Float {
-    val style = sidebarCompactTextStyle(referenceScale)
+internal fun sidebarCompactWidth(label: String, referenceScale: Float, switchingProfile: Boolean = false): Float {
+    val style = sidebarCompactTextStyle(referenceScale, switchingProfile)
     val measurer = rememberTextMeasurer()
     val density = LocalDensity.current
     return remember(label, referenceScale, style, measurer, density) {
@@ -308,8 +313,8 @@ internal fun SidebarCompactContent(
         Spacer(Modifier.width((10 * referenceScale).dp))
         Text(
             text = item.label,
-            color = Color.White,
-            style = sidebarCompactTextStyle(referenceScale),
+            color = if (item.route == "profilePicker") Color.White.copy(alpha = .5f) else Color.White,
+            style = sidebarCompactTextStyle(referenceScale, item.route == "profilePicker"),
             onTextLayout = onTextLayout,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -471,21 +476,22 @@ private fun GlassProfileItem(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
-                modifier = Modifier.size((56 * referenceScale).dp)
+                modifier = Modifier.size((50 * referenceScale).dp)
                     .graphicsLayer {
-                        scaleX = avatarScale
-                        scaleY = avatarScale
+                        val focusZoom = if (focused) 58f / 50f else 1f
+                        scaleX = avatarScale * focusZoom
+                        scaleY = avatarScale * focusZoom
                     }
-                    .border((4 * referenceScale).dp, ring, CircleShape),
+                    .border((5 * referenceScale).dp, ring, CircleShape),
                 contentAlignment = Alignment.Center
             ) {
                 ProfileAvatarCircle(
                     name = profileName, colorHex = profileColorHex,
-                    size = ((if (focused) 48 else 46) * referenceScale).dp,
+                    size = (50 * referenceScale).dp,
                     avatarImageUrl = profileAvatarImageUrl, imageCrossfade = false
                 )
             }
-            Spacer(Modifier.width((10 * referenceScale).dp))
+            Spacer(Modifier.width((12 * referenceScale).dp))
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.Center) {
                 Text(
                     text = profileName, color = GlassIdleInk,
@@ -586,7 +592,13 @@ internal fun SidebarProfilePicker(
                                     if (profile == null) {
                                         Box(Modifier.fillMaxSize().background(Color.White.copy(alpha = 0.20f), CircleShape),
                                             contentAlignment = Alignment.Center) {
-                                            Text("+", color = Color.White, fontSize = (54 * referenceScale).sp)
+                                            Canvas(Modifier.size((160f / 3f * referenceScale).dp)) {
+                                                val stroke = size.width * .1167f
+                                                val center = size.width / 2f
+                                                val inset = stroke / 2f
+                                                drawLine(Color.White, Offset(inset, center), Offset(size.width - inset, center), stroke, StrokeCap.Round)
+                                                drawLine(Color.White, Offset(center, inset), Offset(center, size.height - inset), stroke, StrokeCap.Round)
+                                            }
                                         }
                                     } else {
                                         ProfileAvatarCircle(name = profile.name, colorHex = profile.colorHex,
@@ -601,8 +613,11 @@ internal fun SidebarProfilePicker(
                                 }
                                 Spacer(Modifier.height((10 * referenceScale).dp))
                                 Text(profile?.name ?: stringResource(R.string.profile_add),
-                                    color = if (focused) Color.White else Color.White.copy(alpha = 0.65f),
+                                    color = if (focused) Color.White else Color.White.copy(alpha = 0.5f),
                                     fontSize = (23 * referenceScale).sp,
+                                    fontWeight = FontWeight.Normal,
+                                    letterSpacing = (-.1f * referenceScale).sp,
+                                    lineHeight = (30f * referenceScale).sp,
                                     textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.fillMaxWidth())
                             }
