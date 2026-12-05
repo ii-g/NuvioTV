@@ -2236,6 +2236,12 @@ private fun ModernSidebarScaffold(
 
     // Collapse sidebar when navigating between root routes (e.g. Settings -> Home via Back)
     LaunchedEffect(currentRoute) {
+        if (showSidebar) {
+            repeat(2) { withFrameNanos { } }
+            diagnostics.mark("navigation_frames=$currentRoute")
+        }
+    }
+    LaunchedEffect(currentRoute) {
         if (isSidebarExpanded && showSidebar) {
             sidebarCollapsePending = true
         }
@@ -2378,7 +2384,18 @@ private fun ModernSidebarScaffold(
         target == GlassMenuState.Pill || target == GlassMenuState.Expanded ||
             surfaceAnimationVisible || pendingContentFocusTransfer
         )
+    // Present the first root content frame before allocating the material's GPU
+    // targets. An explicit menu interaction takes priority over this warm-up.
+    var firstRootFrameDrawn by remember { mutableStateOf(false) }
+    LaunchedEffect(showSidebar) {
+        if (showSidebar && !firstRootFrameDrawn) {
+            repeat(2) { withFrameNanos { } }
+            firstRootFrameDrawn = true
+            diagnostics.mark("root_first_frames")
+        }
+    }
     val gpuMaterialActive = modernSidebarBlurEnabled && showSidebar && !profilePinVisible &&
+        (firstRootFrameDrawn || isSidebarExpanded || showProfilePicker) &&
         (surfaceVisible || showProfilePicker || pickerAnimating)
     val gpuMaterial = rememberSidebarGpuMaterial(
         active = gpuMaterialActive,
@@ -2558,7 +2575,8 @@ private fun ModernSidebarScaffold(
                 NuvioNavHost(
                     navController = navController,
                     startDestination = startDestination,
-                    hideBuiltInHeaders = hideBuiltInHeaders
+                    hideBuiltInHeaders = hideBuiltInHeaders,
+                    immediateRootRoutes = rootRoutes
                 )
             }
         }
@@ -2673,17 +2691,23 @@ private fun ModernSidebarScaffold(
                         profileHeaderFocusRequester = profileHeaderFocusRequester,
                         onDrawerItemFocused = { focusedDrawerIndex = it },
                         onDrawerItemClick = { targetRoute ->
-                            keyboardController?.hide()
-                            onNavigate(targetRoute)
-                            navigateToDrawerRoute(
-                                navController = navController,
-                                currentRoute = currentRoute,
-                                targetRoute = targetRoute
-                            )
+                            val sameRoute = currentRoute == targetRoute
+                            diagnostics.mark("navigation_click=$targetRoute")
+                            // Publish menu collapse before invoking the destination.
+                            // Never await the morph or trigger a second navigation.
                             pendingSidebarFocusRequest = false
-                            pendingContentFocusTransfer = currentRoute == targetRoute
+                            pendingContentFocusTransfer = sameRoute
                             isSidebarExpanded = false
                             sidebarCollapsePending = false
+                            keyboardController?.hide()
+                            onNavigate(targetRoute)
+                            sidebarTrace("Sidebar/navigateRoot") {
+                                navigateToDrawerRoute(
+                                    navController = navController,
+                                    currentRoute = currentRoute,
+                                    targetRoute = targetRoute
+                                )
+                            }
                         },
                         activeProfileName = activeProfileName,
                         activeProfileColorHex = activeProfileColorHex,
