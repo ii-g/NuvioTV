@@ -2192,6 +2192,7 @@ private fun ModernSidebarScaffold(
     var sidebarActivityTick by remember { mutableIntStateOf(0) }
     val keepFloatingPillExpanded = false
     val profileOverlayOwnsFocus = showProfilePicker || openingProfiles || returningFromProfiles || closingProfilesToContent
+    val profileBackOwned = profileOverlayOwnsFocus || profileGridAnimationActive
     val keepSidebarFocusDuringCollapse = isSidebarExpanded || sidebarCollapsePending || pendingContentFocusTransfer || openingProfiles
     fun openSidebar() {
         if (pendingContentFocusTransfer || sidebarCollapsePending || isSidebarExpanded) return
@@ -2199,7 +2200,7 @@ private fun ModernSidebarScaffold(
         pendingSidebarFocusRequest = true
     }
     fun returnToMenu() {
-        if (profileSwitchBusy || profilePinVisible || returningFromProfiles || closingProfilesToContent) return
+        if (!showProfilePicker || profileSwitchBusy || profilePinVisible || returningFromProfiles || closingProfilesToContent) return
         openingProfiles = false
         returningFromProfiles = true
         diagnostics.mark("profile_return_start")
@@ -2210,8 +2211,8 @@ private fun ModernSidebarScaffold(
         pendingSidebarFocusRequest = true
     }
     val latestProfileBack = rememberUpdatedState<() -> Unit>({ returnToMenu() })
-    DisposableEffect(profileOverlayOwnsFocus, profilePinVisible) {
-        registerProfileBack(if (profileOverlayOwnsFocus && !profilePinVisible) ({ latestProfileBack.value.invoke() }) else null)
+    DisposableEffect(profileBackOwned, profilePinVisible) {
+        registerProfileBack(if (profileBackOwned && !profilePinVisible) ({ latestProfileBack.value.invoke() }) else null)
         onDispose { registerProfileBack(null) }
     }
     val hasSidebarProfileItem = showProfileSelector && activeProfileName.isNotEmpty()
@@ -2254,11 +2255,11 @@ private fun ModernSidebarScaffold(
         }
     }
 
-    BackHandler(enabled = !profilePinVisible && !profileOverlayOwnsFocus && currentRoute in rootRoutes && !isSidebarExpanded && !sidebarCollapsePending && !pendingContentFocusTransfer) {
+    BackHandler(enabled = !profilePinVisible && !profileBackOwned && currentRoute in rootRoutes && !isSidebarExpanded && !sidebarCollapsePending && !pendingContentFocusTransfer) {
         openSidebar()
     }
 
-    BackHandler(enabled = !profilePinVisible && currentRoute in rootRoutes && isSidebarExpanded && !sidebarCollapsePending && !profileOverlayOwnsFocus) {
+    BackHandler(enabled = !profilePinVisible && currentRoute in rootRoutes && isSidebarExpanded && !sidebarCollapsePending && !profileBackOwned) {
         if (longPressBackHeld.value || profileSwitchBusy) return@BackHandler
         if (showProfilePicker) {
             showProfilePicker = false
@@ -2289,22 +2290,26 @@ private fun ModernSidebarScaffold(
         sidebarCollapsePending = true
     }
 
-    val profilePickerProgress by animateFloatAsState(
-        targetValue = if (showProfilePicker) 1f else 0f,
-        animationSpec = sidebarReferenceSpring(
-            damping = if (showProfilePicker) 25f else 50f,
-            stiffness = if (showProfilePicker) 185f else 155f,
-            visibilityThreshold = .005f
-        ),
-        label = "profilePicker",
-        finishedListener = { value ->
-            if (value == 0f && !showProfilePicker) {
-                profilePillTitleActive = false
-                profileGridAnimationActive = false
-                diagnostics.mark("profile_grid_hidden")
-            }
+    val profilePickerMotion = remember { androidx.compose.animation.core.Animatable(0f) }
+    LaunchedEffect(showProfilePicker, showSidebar) {
+        if (!showSidebar) {
+            profilePickerMotion.snapTo(0f)
+            return@LaunchedEffect
         }
-    )
+        profilePickerMotion.animateTo(
+            targetValue = if (showProfilePicker) 1f else 0f,
+            animationSpec = sidebarReferenceSpring(
+                damping = if (showProfilePicker) 25f else 50f,
+                stiffness = if (showProfilePicker) 185f else 155f,
+                visibilityThreshold = .005f
+            )
+        )
+        if (!showProfilePicker && profileGridAnimationActive) {
+            profilePillTitleActive = false
+            profileGridAnimationActive = false
+            diagnostics.mark("profile_grid_hidden")
+        }
+    }
     LaunchedEffect(showProfilePicker, profilePinVisible, openingProfiles, pickerHasFocus) {
         if (showProfilePicker && !profilePinVisible && !pickerHasFocus) {
             repeat(3) {
@@ -2559,7 +2564,7 @@ private fun ModernSidebarScaffold(
         }
 
         // Register after NavHost so non-hardware Back is also owned by the overlay.
-        BackHandler(enabled = profileOverlayOwnsFocus && !profilePinVisible) { returnToMenu() }
+        BackHandler(enabled = profileBackOwned && !profilePinVisible) { returnToMenu() }
 
         // Read per-frame animation values in a separate restart scope so the
         // NavHost and its input/focus subtree do not recompose at spring speed.
@@ -2736,7 +2741,7 @@ private fun ModernSidebarScaffold(
                     .graphicsLayer {
                         // Read animation state in the layer, not composition. Grid
                         // geometry and avatar children remain unchanged per frame.
-                        val gridProgress = profilePickerProgress.coerceIn(0f, 1f)
+                        val gridProgress = profilePickerMotion.value.coerceIn(0f, 1f)
                         alpha = gridProgress
                         scaleX = 0.5f + 0.5f * gridProgress
                         scaleY = scaleX
