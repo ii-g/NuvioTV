@@ -60,6 +60,9 @@ import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.runtime.Composable
+import androidx.compose.foundation.layout.requiredWidth
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -1372,6 +1375,7 @@ open class MainActivity : ComponentActivity() {
                                         activeProfileId = activeProfileId,
                                         profileSwitchBusy = inlineSwitchBusy,
                                         profilePinVisible = inlinePinTarget != null,
+                                        registerProfileBack = { sidebarProfileBackAction = it },
                                         onProfileChoose = onInlineProfileChoose,
                                         onAddProfile = { navController.navigate(Screen.ManageProfiles.route) },
                                         diagnostics = sidebarPerf,
@@ -1603,6 +1607,8 @@ open class MainActivity : ComponentActivity() {
     val longPressBackHeld = mutableStateOf(false)
 
     private val ambientIdleController = AmbientIdleController()
+    private var sidebarProfileBackAction: (() -> Unit)? = null
+    private var sidebarProfileBackDownTime: Long? = null
 
     override fun onUserInteraction() {
         super.onUserInteraction()
@@ -1625,6 +1631,19 @@ open class MainActivity : ComponentActivity() {
                 externalPlaybackTracker.dismissAutoNextOverlay()
             }
             return true
+        }
+        // Own a complete hardware Back gesture before destination BackHandlers.
+        if (event.keyCode == KeyEvent.KEYCODE_BACK) {
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                sidebarProfileBackDownTime = if (sidebarProfileBackAction != null) event.downTime else null
+            }
+            if (sidebarProfileBackDownTime == event.downTime) {
+                if (event.action == KeyEvent.ACTION_UP) {
+                    sidebarProfileBackDownTime = null
+                    if (!event.isCanceled) sidebarProfileBackAction?.invoke()
+                }
+                return true
+            }
         }
         return super.dispatchKeyEvent(event)
     }
@@ -2108,6 +2127,7 @@ private fun ModernSidebarScaffold(
     activeProfileId: Int,
     profileSwitchBusy: Boolean,
     profilePinVisible: Boolean,
+    registerProfileBack: ((() -> Unit)?) -> Unit,
     onProfileChoose: (Int) -> Unit,
     onAddProfile: () -> Unit,
     diagnostics: SidebarFrameDiagnostics,
@@ -2131,6 +2151,10 @@ private fun ModernSidebarScaffold(
 
     var isSidebarExpanded by remember { mutableStateOf(false) }
     var showProfilePicker by remember { mutableStateOf(false) }
+    var openingProfiles by remember { mutableStateOf(false) }
+    var returningFromProfiles by remember { mutableStateOf(false) }
+    var closingProfilesToContent by remember { mutableStateOf(false) }
+    var pickerHasFocus by remember { mutableStateOf(false) }
     val pickerFocusRequester = remember { FocusRequester() }
     val profileHeaderFocusRequester = remember { FocusRequester() }
     var sidebarCollapsePending by remember { mutableStateOf(false) }
@@ -2141,11 +2165,25 @@ private fun ModernSidebarScaffold(
     var isFloatingPillHidden by remember { mutableStateOf(false) }
     var sidebarActivityTick by remember { mutableIntStateOf(0) }
     val keepFloatingPillExpanded = false
-    val keepSidebarFocusDuringCollapse = isSidebarExpanded || sidebarCollapsePending || pendingContentFocusTransfer
+    val profileOverlayOwnsFocus = showProfilePicker || openingProfiles || returningFromProfiles || closingProfilesToContent
+    val keepSidebarFocusDuringCollapse = isSidebarExpanded || sidebarCollapsePending || pendingContentFocusTransfer || openingProfiles
     fun openSidebar() {
         if (pendingContentFocusTransfer || sidebarCollapsePending || isSidebarExpanded) return
         isSidebarExpanded = true
         pendingSidebarFocusRequest = true
+    }
+    fun returnToMenu() {
+        if (profileSwitchBusy || profilePinVisible || returningFromProfiles || closingProfilesToContent) return
+        openingProfiles = false
+        returningFromProfiles = true
+        showProfilePicker = false
+        pendingSidebarFocusRequest = false
+        // Keep the picker focus target alive; the menu opens only after fade out.
+    }
+    val latestProfileBack = rememberUpdatedState<() -> Unit>({ returnToMenu() })
+    DisposableEffect(profileOverlayOwnsFocus, profilePinVisible) {
+        registerProfileBack(if (profileOverlayOwnsFocus && !profilePinVisible) ({ latestProfileBack.value.invoke() }) else null)
+        onDispose { registerProfileBack(null) }
     }
     val hasSidebarProfileItem = showProfileSelector && activeProfileName.isNotEmpty()
     val sidebarTopBoundaryIndex = if (hasSidebarProfileItem) drawerItems.size else 0
@@ -2153,6 +2191,9 @@ private fun ModernSidebarScaffold(
     LaunchedEffect(showSidebar) {
         if (!showSidebar) {
             showProfilePicker = false
+            openingProfiles = false
+            returningFromProfiles = false
+            closingProfilesToContent = false
             isSidebarExpanded = false
             sidebarCollapsePending = false
             pendingContentFocusTransfer = false
@@ -2182,11 +2223,11 @@ private fun ModernSidebarScaffold(
         }
     }
 
-    BackHandler(enabled = !profilePinVisible && !showProfilePicker && currentRoute in rootRoutes && !isSidebarExpanded && !sidebarCollapsePending && !pendingContentFocusTransfer) {
+    BackHandler(enabled = !profilePinVisible && !profileOverlayOwnsFocus && currentRoute in rootRoutes && !isSidebarExpanded && !sidebarCollapsePending && !pendingContentFocusTransfer) {
         openSidebar()
     }
 
-    BackHandler(enabled = !profilePinVisible && currentRoute in rootRoutes && isSidebarExpanded && !sidebarCollapsePending && !showProfilePicker) {
+    BackHandler(enabled = !profilePinVisible && currentRoute in rootRoutes && isSidebarExpanded && !sidebarCollapsePending && !profileOverlayOwnsFocus) {
         if (longPressBackHeld.value || profileSwitchBusy) return@BackHandler
         if (showProfilePicker) {
             showProfilePicker = false
@@ -2194,13 +2235,6 @@ private fun ModernSidebarScaffold(
         } else onExitApp()
     }
 
-    BackHandler(enabled = showProfilePicker && !profilePinVisible) {
-        if (!profileSwitchBusy) {
-            showProfilePicker = false
-            isSidebarExpanded = true
-            pendingSidebarFocusRequest = true
-        }
-    }
 
     LaunchedEffect(sidebarCollapsePending, isSidebarExpanded, showSidebar) {
         if (!showSidebar || !sidebarCollapsePending) {
@@ -2218,7 +2252,7 @@ private fun ModernSidebarScaffold(
 
     // Reference expanded-menu inactivity timeout. Compact visibility follows content navigation.
     LaunchedEffect(isSidebarExpanded, showSidebar, focusedDrawerIndex, sidebarActivityTick, showProfilePicker, profilePinVisible) {
-        if (!showSidebar || !isSidebarExpanded || showProfilePicker || profilePinVisible) return@LaunchedEffect
+        if (!showSidebar || !isSidebarExpanded || profileOverlayOwnsFocus || profilePinVisible) return@LaunchedEffect
         delay(60_000L)
         pendingContentFocusTransfer = true
         sidebarCollapsePending = true
@@ -2226,20 +2260,25 @@ private fun ModernSidebarScaffold(
 
     val profilePickerProgress by animateFloatAsState(
         targetValue = if (showProfilePicker) 1f else 0f,
-        animationSpec = if (showProfilePicker) spring(dampingRatio = 0.919f, stiffness = 185f, visibilityThreshold = 0.005f)
-            else spring(dampingRatio = 2.008f, stiffness = 155f, visibilityThreshold = 0.005f),
+        animationSpec = tween(if (showProfilePicker) 180 else 110, easing = LinearOutSlowInEasing),
         label = "profilePicker"
     )
-    LaunchedEffect(showProfilePicker, profilePinVisible, isSidebarExpanded) {
-        if (showProfilePicker && !profilePinVisible) {
-            repeat(2) { withFrameNanos { } }
-            runCatching { pickerFocusRequester.requestFocus() }
+    LaunchedEffect(showProfilePicker, profilePinVisible, openingProfiles, pickerHasFocus) {
+        if (showProfilePicker && !profilePinVisible && !pickerHasFocus) {
+            repeat(3) {
+                withFrameNanos { }
+                if (runCatching { pickerFocusRequester.requestFocus() }.getOrDefault(false)) {
+                    openingProfiles = false
+                    return@LaunchedEffect
+                }
+            }
         }
+        if (pickerHasFocus) openingProfiles = false
     }
     val canShowCompactPill = !sidebarCollapsed && selectedDrawerRoute != Screen.Search.route
     var lastVisibleMenuState by remember { mutableStateOf(GlassMenuState.Pill) }
     val target = when {
-        showProfilePicker && showSidebar -> GlassMenuState.Pill
+        (showProfilePicker || (returningFromProfiles && !isSidebarExpanded)) && showSidebar -> GlassMenuState.Pill
         isSidebarExpanded && showSidebar -> GlassMenuState.Expanded
         showSidebar && canShowCompactPill && !isFloatingPillHidden -> GlassMenuState.Pill
         lastVisibleMenuState == GlassMenuState.Expanded -> GlassMenuState.HiddenAfterExpanded
@@ -2252,20 +2291,18 @@ private fun ModernSidebarScaffold(
     }
     // Four independent channels have the same physical spring; no products of
     // progress values. Compose preserves velocity when the target reverses.
-    val textMeasurer = rememberTextMeasurer()
     val density = LocalDensity.current
     val pickerAnimating by remember { derivedStateOf { profilePickerProgress > 0.005f } }
-    val compactItem = if (showProfilePicker || pickerAnimating) profilePillItem else selectedDrawerItem
-    val compactWidth = remember(textMeasurer, density, compactItem.label, glassUnit) {
-        val labelPx = textMeasurer.measure(
-            text = AnnotatedString(compactItem.label),
-            style = TextStyle(fontSize = (29 * glassUnit).sp, fontWeight = FontWeight.Bold),
-            maxLines = 1,
-            softWrap = false
-        ).size.width
-        val labelUnits = with(density) { labelPx.toDp().value } / glassUnit.coerceAtLeast(0.01f)
-        (89f + labelUnits).coerceIn(89f, 358f)
+    LaunchedEffect(returningFromProfiles, pickerAnimating, isSidebarExpanded) {
+        if (returningFromProfiles && !pickerAnimating && !isSidebarExpanded) {
+            isSidebarExpanded = true
+            pendingSidebarFocusRequest = true
+        }
     }
+    val compactItem = if (showProfilePicker || pickerAnimating || (returningFromProfiles && !isSidebarExpanded))
+        profilePillItem else selectedDrawerItem
+    val maxCompactWidth = (configuration.screenWidthDp / glassUnit - 118f).coerceAtLeast(89f)
+    val compactWidth = sidebarCompactWidth(compactItem.label, glassUnit).coerceAtMost(maxCompactWidth)
     val transition = updateTransition(targetState = target, label = "referenceGlassMorph")
     val animatedWidth by transition.animateFloat(
         transitionSpec = { spring(dampingRatio = 0.95f, stiffness = if (targetState == GlassMenuState.Expanded) 740f else 1000f, visibilityThreshold = 0.5f) },
@@ -2347,6 +2384,7 @@ private fun ModernSidebarScaffold(
         val restored = runCatching { contentFocusGroup.restoreFocusedChild() }.getOrDefault(false)
         if (!restored) runCatching { contentFocusGroup.requestFocus() }
         pendingContentFocusTransfer = false
+        closingProfilesToContent = false
     }
 
     LaunchedEffect(isSidebarExpanded, pendingSidebarFocusRequest, showSidebar, selectedDrawerRoute) {
@@ -2357,12 +2395,23 @@ private fun ModernSidebarScaffold(
             pendingSidebarFocusRequest = false
             return@LaunchedEffect
         }
-        val requester = drawerItemFocusRequesters[targetRoute] ?: run {
-            pendingSidebarFocusRequest = false
-            return@LaunchedEffect
+        val requester = if (returningFromProfiles && hasSidebarProfileItem) profileHeaderFocusRequester
+            else drawerItemFocusRequesters[targetRoute] ?: run {
+                pendingSidebarFocusRequest = false
+                return@LaunchedEffect
+            }
+        repeat(3) {
+            withFrameNanos { }
+            if (runCatching { requester.requestFocus() }.getOrDefault(false)) {
+                pendingSidebarFocusRequest = false
+                returningFromProfiles = false
+                return@LaunchedEffect
+            }
         }
-        repeat(2) { withFrameNanos { } }
-        runCatching { requester.requestFocus() }
+        // Recovery is still confined to a menu item, never to the underlying screen.
+        if (returningFromProfiles && runCatching {
+                drawerItemFocusRequesters[targetRoute]?.requestFocus() == true
+            }.getOrDefault(false)) returningFromProfiles = false
         pendingSidebarFocusRequest = false
     }
 
@@ -2370,7 +2419,7 @@ private fun ModernSidebarScaffold(
         drawerItems = drawerItems,
         selectedDrawerRoute = selectedDrawerRoute,
         drawerItemFocusRequesters = drawerItemFocusRequesters,
-        sidebarOwnsFocus = showSidebar && isSidebarExpanded && !sidebarCollapsePending && !showProfilePicker && !profilePinVisible,
+        sidebarOwnsFocus = showSidebar && isSidebarExpanded && !sidebarCollapsePending && !profileOverlayOwnsFocus && !pendingSidebarFocusRequest && !profilePinVisible,
         sidebarHasFocus = sidebarHasFocus
     )
 
@@ -2380,6 +2429,7 @@ private fun ModernSidebarScaffold(
             .onPreviewKeyEvent { keyEvent ->
                 // Consume the closing key through release, even after focus moves into content.
                 if (closeKeyGuard.consume(keyEvent.nativeKeyEvent)) return@onPreviewKeyEvent true
+                if ((openingProfiles || returningFromProfiles || closingProfilesToContent) && isBlockedContentKey(keyEvent.key)) return@onPreviewKeyEvent true
                 if (pendingContentFocusTransfer && isBlockedContentKey(keyEvent.key)) return@onPreviewKeyEvent true
                 // Consume all Back key events after long-press until released,
                 // preventing the exit-app BackHandler from firing during the hold.
@@ -2420,6 +2470,7 @@ private fun ModernSidebarScaffold(
                             return@onPreviewKeyEvent true
                         }
                     }
+                    if (profileOverlayOwnsFocus && !profilePinVisible && isBlockedContentKey(keyEvent.key)) return@onPreviewKeyEvent true
                     if (
                         isSidebarExpanded &&
                         !sidebarCollapsePending &&
@@ -2433,7 +2484,7 @@ private fun ModernSidebarScaffold(
                     }
                 }
                 .onKeyEvent { keyEvent ->
-                    if (showSidebar && !isSidebarExpanded && !showProfilePicker && !pendingContentFocusTransfer && keyEvent.type == KeyEventType.KeyDown) {
+                    if (showSidebar && !isSidebarExpanded && !profileOverlayOwnsFocus && !pendingContentFocusTransfer && keyEvent.type == KeyEventType.KeyDown) {
                         if (!keepFloatingPillExpanded) {
                             when (keyEvent.key) {
                                 Key.DirectionDown -> isFloatingPillHidden = true
@@ -2461,7 +2512,7 @@ private fun ModernSidebarScaffold(
                 }
         ) {
             CompositionLocalProvider(
-                LocalSidebarExpanded provides (isSidebarExpanded || showProfilePicker || pendingContentFocusTransfer),
+                LocalSidebarExpanded provides (isSidebarExpanded || profileOverlayOwnsFocus || pendingContentFocusTransfer),
                 LocalContentFocusRequester provides contentFocusRequester
             ) {
                 NuvioNavHost(
@@ -2471,6 +2522,9 @@ private fun ModernSidebarScaffold(
                 )
             }
         }
+
+        // Register after NavHost so non-hardware Back is also owned by the overlay.
+        BackHandler(enabled = profileOverlayOwnsFocus && !profilePinVisible) { returnToMenu() }
 
         // Read per-frame animation values in a separate restart scope so the
         // NavHost and its input/focus subtree do not recompose at spring speed.
@@ -2486,7 +2540,7 @@ private fun ModernSidebarScaffold(
                 10f * (drawerItems.size - 1).coerceAtLeast(0) + 19f).coerceAtMost(1010f)
             val expandedHeight = navigationHeight
             val inset = ((59f - 24f * progress) * glassUnit).dp
-            val glassWidth = (animatedWidth.coerceIn(60f, 358f) * glassUnit).dp
+            val glassWidth = (animatedWidth.coerceIn(60f, maxOf(358f, compactWidth)) * glassUnit).dp
             val glassHeight = ((60f + (expandedHeight - 60f) * progress) * glassUnit).dp
             val glassShape = RoundedCornerShape(((30f + 22f * progress) * glassUnit).dp)
             val listOffset = 35f - (59f - 24f * progress)
@@ -2565,12 +2619,12 @@ private fun ModernSidebarScaffold(
                         }
                     }
                     ) {
-                    if (isSidebarExpanded || progress > 0.005f || (pendingContentFocusTransfer && !showProfilePicker)) {
+                    if (isSidebarExpanded || openingProfiles || progress > 0.005f || (pendingContentFocusTransfer && !profileOverlayOwnsFocus)) {
                     Box(Modifier.fillMaxSize()) {
                     ModernSidebarBlurPanel(
                         drawerItems = drawerItems,
                         selectedDrawerRoute = selectedDrawerRoute,
-                        keepSidebarFocusDuringCollapse = keepSidebarFocusDuringCollapse && !showProfilePicker && !profilePinVisible,
+                        keepSidebarFocusDuringCollapse = keepSidebarFocusDuringCollapse && (!showProfilePicker || openingProfiles) && !profilePinVisible,
                         sidebarExpandProgress = sidebarExpandProgress,
                         listScale = (glassWidth.value / (358f * glassUnit)).coerceIn(0.1f, 1f),
                         listOffset = listOffset,
@@ -2596,6 +2650,7 @@ private fun ModernSidebarScaffold(
                         activeProfileAvatarImageUrl = activeProfileAvatarImageUrl,
                         showProfileSelector = showProfileSelector,
                         onSwitchProfile = {
+                            openingProfiles = true
                             showProfilePicker = true
                             isSidebarExpanded = false
                             pendingSidebarFocusRequest = false
@@ -2615,9 +2670,9 @@ private fun ModernSidebarScaffold(
                             pivotY = (glassHeight.value / (60f * glassUnit) * 0.5f).coerceAtLeast(0f),
                             modifier = Modifier.align(Alignment.TopStart)
                                 .offset(x = (pillOffset * glassUnit).dp, y = (pillOffset * glassUnit).dp)
-                                .width((compactWidth * glassUnit).dp),
+                                .requiredWidth((compactWidth * glassUnit).dp),
                             interactive = target == GlassMenuState.Pill && !transition.isRunning &&
-                                !pendingContentFocusTransfer && !showProfilePicker && !pickerAnimating,
+                                !pendingContentFocusTransfer && !profileOverlayOwnsFocus && !pickerAnimating,
                             onExpand = {
                                 showProfilePicker = false
                                 openSidebar()
@@ -2629,7 +2684,7 @@ private fun ModernSidebarScaffold(
         }
         // Apple collapses navigation to the switch-profile pill and opens a
         // separate two-column grid anchored below it (not inside the menu).
-        if (showSidebar && (showProfilePicker || profilePickerProgress > 0.005f)) {
+        if (showSidebar && (profileOverlayOwnsFocus || profilePickerProgress > 0.005f)) {
             val count = (profileChoices.size + if (profileChoices.size < 6) 1 else 0).coerceAtLeast(1)
             val gridProgress = profilePickerProgress.coerceIn(0f, 1f)
             val gridShape = RoundedCornerShape((48 * glassUnit).dp)
@@ -2644,7 +2699,6 @@ private fun ModernSidebarScaffold(
                         scaleY = scaleX
                         transformOrigin = TransformOrigin(if (isRtl) 1f else 0f, 0f)
                     }
-                    .sidebarGlassSurface(gridShape, glassUnit, gpuMaterial)
                     .onPreviewKeyEvent { event ->
                         if (event.type != KeyEventType.KeyDown || !showProfilePicker) return@onPreviewKeyEvent false
                         val direction = when (event.key) {
@@ -2658,24 +2712,27 @@ private fun ModernSidebarScaffold(
                             val moved = focusManager.moveFocus(direction)
                             if (!moved && !profileSwitchBusy && !profilePinVisible &&
                                 (event.key == Key.DirectionUp || event.key == (if (isRtl) Key.DirectionLeft else Key.DirectionRight))) {
-                                showProfilePicker = false
-                                isSidebarExpanded = true
-                                pendingSidebarFocusRequest = true
+                                returnToMenu()
                             }
                             true
                         } else false
                     }
             ) {
+                // Only the background sibling receives material effects.
+                Box(Modifier.fillMaxSize().sidebarGlassSurface(gridShape, glassUnit, gpuMaterial))
                 SidebarProfilePicker(
                     profiles = profileChoices,
                     activeId = activeProfileId,
                     referenceScale = glassUnit,
                     opacity = 1f,
-                    enabled = showProfilePicker && !profilePinVisible,
+                    enabled = profileOverlayOwnsFocus && !profilePinVisible,
+                    interactive = showProfilePicker && !openingProfiles && !profilePinVisible,
+                    onGridFocusChanged = { pickerHasFocus = it },
                     switching = profileSwitchBusy,
                     focusRequester = pickerFocusRequester,
                     onChoose = { id ->
                         if (id == activeProfileId) {
+                            closingProfilesToContent = true
                             showProfilePicker = false
                             pendingContentFocusTransfer = true
                         } else onProfileChoose(id)
