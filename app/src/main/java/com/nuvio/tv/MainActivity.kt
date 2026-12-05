@@ -2302,11 +2302,17 @@ private fun ModernSidebarScaffold(
         label = "compactContentFade"
     )
     val sidebarBlocksContentKeys by remember { derivedStateOf { sidebarExpandProgress > 0.2f } }
-    val expandedAnimationVisible by remember { derivedStateOf { sidebarExpandProgress > 0.005f } }
-    // No graphics material resources are created at launch or for the idle pill.
-    // Keep the backend alive only through the opening/closing surfaces.
+    val surfaceAnimationVisible by remember {
+        derivedStateOf { backgroundOpacity > 0.001f || sidebarExpandProgress > 0.001f || pillOpacity > 0.001f }
+    }
+    // One material for both visible states and the entire transition. Do not
+    // switch to a different tint/renderer when the spring settles at Pill.
+    val surfaceVisible = showSidebar && (
+        target == GlassMenuState.Pill || target == GlassMenuState.Expanded ||
+            surfaceAnimationVisible || pendingContentFocusTransfer
+        )
     val gpuMaterialActive = modernSidebarBlurEnabled && showSidebar && !profilePinVisible &&
-        (isSidebarExpanded || showProfilePicker || expandedAnimationVisible || pickerAnimating)
+        (surfaceVisible || showProfilePicker || pickerAnimating)
     val gpuMaterial = rememberSidebarGpuMaterial(
         active = gpuMaterialActive,
         radiusPx = with(density) { (SidebarMaterialMath.REFERENCE_RADIUS * glassUnit).dp.toPx() }
@@ -2469,35 +2475,9 @@ private fun ModernSidebarScaffold(
         // Read per-frame animation values in a separate restart scope so the
         // NavHost and its input/focus subtree do not recompose at spring speed.
         SidebarVisualScope {
-        val showGlass = showSidebar && (pendingContentFocusTransfer || isSidebarExpanded || backgroundOpacity > 0.001f ||
-            sidebarExpandProgress > 0.001f || pillOpacity > 0.001f || target == GlassMenuState.Pill)
-        // Idle pill is a small static sibling of the content. Do not allocate
-        // shadow/render layers or compose a focusable full menu when idle.
-        val idleCompact = showSidebar && target == GlassMenuState.Pill &&
-            !transition.isRunning && transition.currentState == target && !showProfilePicker && !pickerAnimating && !pendingContentFocusTransfer
-        if (idleCompact) {
-            val shape = RoundedCornerShape((30 * glassUnit).dp)
-            Box(
-                Modifier.align(Alignment.TopStart)
-                    .padding(start = (59 * glassUnit).dp, top = (59 * glassUnit).dp)
-                    .width((compactWidth * glassUnit).dp)
-                    .height((60 * glassUnit).dp)
-                    .clip(shape)
-                    .background(Color(0xFF3B444C), shape)
-                    .border(glassUnit.dp, Color.White.copy(alpha = 0.10f), shape)
-            ) {
-                SidebarCompactContent(
-                    item = compactItem, referenceScale = glassUnit,
-                    opacity = 1f, contentFade = 1f, scale = 1f,
-                    pivotX = if (isRtl) 1f else 0f, pivotY = 0.5f,
-                    static = true,
-                    modifier = Modifier.fillMaxWidth(),
-                    onExpand = {
-                        openSidebar()
-                    }
-                )
-            }
-        } else if (showGlass) {
+        // A single persistent surface morphs between the pill and expanded menu.
+        // The focusable menu children are present only during expansion/handoff.
+        if (surfaceVisible) {
             val progress = sidebarExpandProgress.coerceIn(0f, 1f)
             val compactOpacity = pillOpacity.coerceIn(0f, 1f)
             val materialOpacity = backgroundOpacity.coerceIn(0f, 1f)
@@ -2520,15 +2500,13 @@ private fun ModernSidebarScaffold(
                         .padding(start = inset, top = inset)
                         .width(glassWidth).height(glassHeight)
                 ) {
-                    Box(
-                        modifier = Modifier.fillMaxSize()
-                            .graphicsLayer {
-                                alpha = materialOpacity
-                                scaleX = visualScale
-                                scaleY = visualScale
-                                transformOrigin = TransformOrigin.Center
-                            }
-                            .sidebarGlassSurface(glassShape, glassUnit, gpuMaterial)
+                    SidebarMorphSurface(
+                        modifier = Modifier.fillMaxSize(),
+                        shape = glassShape,
+                        referenceScale = glassUnit,
+                        opacity = materialOpacity,
+                        scale = visualScale,
+                        material = gpuMaterial
                     )
                     Box(
                         modifier = Modifier.fillMaxSize().clip(glassShape)
@@ -2578,7 +2556,8 @@ private fun ModernSidebarScaffold(
                                     sidebarCollapsePending = true
                                     true
                                 } else {
-                                    false
+                                    // Do not let focus search through the capsule into the content.
+                                    true
                                 }
                             }
 
@@ -2624,8 +2603,9 @@ private fun ModernSidebarScaffold(
                     )
                     }
                     }
-                    if (compactOpacity > 0.001f) {
-                        SidebarCompactContent(
+                    // Keep the compact title in the same composition slot while
+                    // it fades, but never enable a hit target during handoff.
+                    SidebarCompactContent(
                             item = compactItem,
                             referenceScale = glassUnit,
                             opacity = compactOpacity,
@@ -2636,12 +2616,13 @@ private fun ModernSidebarScaffold(
                             modifier = Modifier.align(Alignment.TopStart)
                                 .offset(x = (pillOffset * glassUnit).dp, y = (pillOffset * glassUnit).dp)
                                 .width((compactWidth * glassUnit).dp),
+                            interactive = target == GlassMenuState.Pill && !transition.isRunning &&
+                                !pendingContentFocusTransfer && !showProfilePicker && !pickerAnimating,
                             onExpand = {
                                 showProfilePicker = false
                                 openSidebar()
                             }
                         )
-                    }
                     }
                 }
             }
