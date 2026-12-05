@@ -2174,6 +2174,9 @@ private fun ModernSidebarScaffold(
 
     var isSidebarExpanded by remember { mutableStateOf(false) }
     var showProfilePicker by remember { mutableStateOf(false) }
+    // Keep the switch-profile pill title until the grid hide animation completes.
+    var profilePillTitleActive by remember { mutableStateOf(false) }
+    var profileGridAnimationActive by remember { mutableStateOf(false) }
     var openingProfiles by remember { mutableStateOf(false) }
     var returningFromProfiles by remember { mutableStateOf(false) }
     var closingProfilesToContent by remember { mutableStateOf(false) }
@@ -2199,6 +2202,7 @@ private fun ModernSidebarScaffold(
         if (profileSwitchBusy || profilePinVisible || returningFromProfiles || closingProfilesToContent) return
         openingProfiles = false
         returningFromProfiles = true
+        diagnostics.mark("profile_return_start")
         showProfilePicker = false
         // Reference dismisses the grid and expands the menu in the same event.
         // Keep the old focus target until the header accepts the handoff.
@@ -2216,6 +2220,8 @@ private fun ModernSidebarScaffold(
     LaunchedEffect(showSidebar) {
         if (!showSidebar) {
             showProfilePicker = false
+            profilePillTitleActive = false
+            profileGridAnimationActive = false
             openingProfiles = false
             returningFromProfiles = false
             closingProfilesToContent = false
@@ -2290,7 +2296,14 @@ private fun ModernSidebarScaffold(
             stiffness = if (showProfilePicker) 185f else 155f,
             visibilityThreshold = .005f
         ),
-        label = "profilePicker"
+        label = "profilePicker",
+        finishedListener = { value ->
+            if (value == 0f && !showProfilePicker) {
+                profilePillTitleActive = false
+                profileGridAnimationActive = false
+                diagnostics.mark("profile_grid_hidden")
+            }
+        }
     )
     LaunchedEffect(showProfilePicker, profilePinVisible, openingProfiles, pickerHasFocus) {
         if (showProfilePicker && !profilePinVisible && !pickerHasFocus) {
@@ -2321,8 +2334,8 @@ private fun ModernSidebarScaffold(
     // Four independent channels have the same physical spring; no products of
     // progress values. Compose preserves velocity when the target reverses.
     val density = LocalDensity.current
-    val pickerAnimating by remember { derivedStateOf { profilePickerProgress > 0.005f } }
-    val compactItem = if (showProfilePicker || pickerAnimating) profilePillItem else selectedDrawerItem
+    val pickerAnimating = profileGridAnimationActive || showProfilePicker
+    val compactItem = if (profilePillTitleActive) profilePillItem else selectedDrawerItem
     val maxCompactWidth = (configuration.screenWidthDp / glassUnit - 118f).coerceAtLeast(89f)
     val compactWidth = sidebarCompactWidth(compactItem.label, glassUnit, compactItem.route == profilePillItem.route).coerceAtMost(maxCompactWidth)
     val transition = updateTransition(targetState = target, label = "referenceGlassMorph")
@@ -2416,6 +2429,7 @@ private fun ModernSidebarScaffold(
             withFrameNanos { }
             if (runCatching { requester.requestFocus() }.getOrDefault(false)) {
                 pendingSidebarFocusRequest = false
+                if (returningFromProfiles) diagnostics.mark("profile_return_focus")
                 returningFromProfiles = false
                 return@LaunchedEffect
             }
@@ -2672,6 +2686,8 @@ private fun ModernSidebarScaffold(
                         showProfileSelector = showProfileSelector,
                         onSwitchProfile = {
                             openingProfiles = true
+                            profilePillTitleActive = true
+                            profileGridAnimationActive = true
                             showProfilePicker = true
                             isSidebarExpanded = false
                             pendingSidebarFocusRequest = false
@@ -2703,11 +2719,14 @@ private fun ModernSidebarScaffold(
                 }
             }
         }
+        }
+        // Separate restart scope for the profile overlay; its spring never
+        // recomposes the menu surface or the NavHost.
         // Apple collapses navigation to the switch-profile pill and opens a
         // separate two-column grid anchored below it (not inside the menu).
-        if (showSidebar && (profileOverlayOwnsFocus || profilePickerProgress > 0.005f)) {
+        SidebarVisualScope {
+        if (showSidebar && (profileOverlayOwnsFocus || pickerAnimating)) {
             val count = (profileChoices.size + if (profileChoices.size < 6) 1 else 0).coerceAtLeast(1)
-            val gridProgress = profilePickerProgress.coerceIn(0f, 1f)
             val gridShape = RoundedCornerShape((48 * glassUnit).dp)
             Box(
                 modifier = Modifier.align(Alignment.TopStart)
@@ -2715,6 +2734,9 @@ private fun ModernSidebarScaffold(
                     .width((sidebarProfileGridWidth(count) * glassUnit).dp)
                     .height((sidebarProfileGridHeight(count) * glassUnit).dp)
                     .graphicsLayer {
+                        // Read animation state in the layer, not composition. Grid
+                        // geometry and avatar children remain unchanged per frame.
+                        val gridProgress = profilePickerProgress.coerceIn(0f, 1f)
                         alpha = gridProgress
                         scaleX = 0.5f + 0.5f * gridProgress
                         scaleY = scaleX
