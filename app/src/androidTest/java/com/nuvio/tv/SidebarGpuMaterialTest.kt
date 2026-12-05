@@ -146,6 +146,58 @@ class SidebarGpuMaterialTest {
         compose.onNodeWithTag("profileHeader").assertIsFocused()
     }
 
+    @Test fun profileBackGestureIsConsumedBeforeDestinationNavigation() {
+        val guard = SidebarProfileBackGesture()
+        val back = android.view.KeyEvent.KEYCODE_BACK
+        var returns = 0
+        val action = { returns++; Unit }
+        assertTrue(guard.consume(android.view.KeyEvent(100L, 100L, android.view.KeyEvent.ACTION_DOWN, back, 0), action))
+        assertTrue(guard.consume(android.view.KeyEvent(100L, 200L, android.view.KeyEvent.ACTION_DOWN, back, 1), action))
+        assertEquals(0, returns)
+        assertTrue(guard.consume(android.view.KeyEvent(100L, 250L, android.view.KeyEvent.ACTION_UP, back, 0), action))
+        assertEquals(1, returns)
+        assertTrue(!guard.consume(android.view.KeyEvent(300L, 300L, android.view.KeyEvent.ACTION_DOWN, back, 0), null))
+        assertTrue(!guard.consume(android.view.KeyEvent(300L, 350L, android.view.KeyEvent.ACTION_UP, back, 0), null))
+        assertEquals(1, returns)
+        // If the overlay leaves composition during a gesture, still consume its release.
+        assertTrue(guard.consume(android.view.KeyEvent(400L, 400L, android.view.KeyEvent.ACTION_DOWN, back, 0), action))
+        assertTrue(guard.consume(android.view.KeyEvent(400L, 450L, android.view.KeyEvent.ACTION_UP, back, 0), null))
+        assertEquals(1, returns)
+    }
+
+    @Test fun profileAvatarDoesNotReceiveRectangularFocusTint() {
+        val profileFocus = FocusRequester()
+        val otherFocus = FocusRequester()
+        compose.setContent {
+            MaterialTheme {
+                Column {
+                    Box(Modifier.size(24.dp).focusRequester(otherFocus).focusable())
+                    Box(Modifier.size(200.dp).background(Color.Blue).testTag("profileColors")) {
+                        SidebarProfilePicker(
+                            profiles = listOf(SidebarProfileChoice(1, "T", "#FF0000", null)),
+                            activeId = 1, referenceScale = .5f, opacity = 1f,
+                            enabled = true, switching = false, focusRequester = profileFocus,
+                            onChoose = {}, onAddProfile = {}
+                        )
+                    }
+                }
+            }
+        }
+        fun avatarPixel(): Color {
+            compose.waitForIdle()
+            val pixels = compose.onNodeWithTag("profileColors").captureToImage().toPixelMap()
+            return pixels[(pixels.width * .18f).toInt(), (pixels.height * .26f).toInt()]
+        }
+        compose.runOnIdle { assertTrue(otherFocus.requestFocus()) }
+        val normal = avatarPixel()
+        assertTrue("Avatar should retain source red: $normal", normal.red > .95f && normal.green < .05f && normal.blue < .05f)
+        compose.runOnIdle { assertTrue(profileFocus.requestFocus()) }
+        val focused = avatarPixel()
+        assertEquals(normal.red, focused.red, .02f)
+        assertEquals(normal.green, focused.green, .02f)
+        assertEquals(normal.blue, focused.blue, .02f)
+    }
+
     @Test fun closingKeyDoesNotLeakRepeatOrReleaseToContent() {
         val guard = SidebarCloseKeyGuard()
         val key = android.view.KeyEvent.KEYCODE_DPAD_RIGHT
