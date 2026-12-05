@@ -2112,6 +2112,23 @@ private fun LegacySidebarButton(
 
 private enum class GlassMenuState { Expanded, Pill, Hidden, HiddenAfterExpanded }
 
+// Reference uses one spring with mass=1 for all four morph channels.
+// Compose is a different integrator: retain the experimental 2x time
+// scale until measured against a device recording of the reference.
+internal fun sidebarReferenceSpring(damping: Float, stiffness: Float, visibilityThreshold: Float) =
+    spring<Float>(
+        dampingRatio = damping / (2f * kotlin.math.sqrt(stiffness)),
+        stiffness = stiffness * 4f,
+        visibilityThreshold = visibilityThreshold
+    )
+
+internal fun sidebarReferenceWidth(expand: Float, pillOpacity: Float, pillWidth: Float): Float {
+    val p = expand.coerceIn(0f, 1f)
+    val startWidth = if (pillOpacity > 0f) pillWidth else 250f
+    return startWidth + (358f - startWidth) * p
+}
+
+
 @Composable
 private fun ModernSidebarScaffold(
     longPressBackHeld: MutableState<Boolean>,
@@ -2183,8 +2200,10 @@ private fun ModernSidebarScaffold(
         openingProfiles = false
         returningFromProfiles = true
         showProfilePicker = false
-        pendingSidebarFocusRequest = false
-        // Keep the picker focus target alive; the menu opens only after fade out.
+        // Reference dismisses the grid and expands the menu in the same event.
+        // Keep the old focus target until the header accepts the handoff.
+        isSidebarExpanded = true
+        pendingSidebarFocusRequest = true
     }
     val latestProfileBack = rememberUpdatedState<() -> Unit>({ returnToMenu() })
     DisposableEffect(profileOverlayOwnsFocus, profilePinVisible) {
@@ -2266,7 +2285,11 @@ private fun ModernSidebarScaffold(
 
     val profilePickerProgress by animateFloatAsState(
         targetValue = if (showProfilePicker) 1f else 0f,
-        animationSpec = tween(if (showProfilePicker) 180 else 110, easing = LinearOutSlowInEasing),
+        animationSpec = sidebarReferenceSpring(
+            damping = if (showProfilePicker) 25f else 50f,
+            stiffness = if (showProfilePicker) 185f else 155f,
+            visibilityThreshold = .005f
+        ),
         label = "profilePicker"
     )
     LaunchedEffect(showProfilePicker, profilePinVisible, openingProfiles, pickerHasFocus) {
@@ -2284,7 +2307,7 @@ private fun ModernSidebarScaffold(
     val canShowCompactPill = !sidebarCollapsed && selectedDrawerRoute != Screen.Search.route
     var lastVisibleMenuState by remember { mutableStateOf(GlassMenuState.Pill) }
     val target = when {
-        (showProfilePicker || (returningFromProfiles && !isSidebarExpanded)) && showSidebar -> GlassMenuState.Pill
+        showProfilePicker && showSidebar -> GlassMenuState.Pill
         isSidebarExpanded && showSidebar -> GlassMenuState.Expanded
         showSidebar && canShowCompactPill && !isFloatingPillHidden -> GlassMenuState.Pill
         lastVisibleMenuState == GlassMenuState.Expanded -> GlassMenuState.HiddenAfterExpanded
@@ -2299,41 +2322,24 @@ private fun ModernSidebarScaffold(
     // progress values. Compose preserves velocity when the target reverses.
     val density = LocalDensity.current
     val pickerAnimating by remember { derivedStateOf { profilePickerProgress > 0.005f } }
-    LaunchedEffect(returningFromProfiles, pickerAnimating, isSidebarExpanded) {
-        if (returningFromProfiles && !pickerAnimating && !isSidebarExpanded) {
-            isSidebarExpanded = true
-            pendingSidebarFocusRequest = true
-        }
-    }
-    val compactItem = if (showProfilePicker || pickerAnimating || (returningFromProfiles && !isSidebarExpanded))
-        profilePillItem else selectedDrawerItem
+    val compactItem = if (showProfilePicker || pickerAnimating) profilePillItem else selectedDrawerItem
     val maxCompactWidth = (configuration.screenWidthDp / glassUnit - 118f).coerceAtLeast(89f)
-    val compactWidth = sidebarCompactWidth(compactItem.label, glassUnit).coerceAtMost(maxCompactWidth)
+    val compactWidth = sidebarCompactWidth(compactItem.label, glassUnit, compactItem.route == profilePillItem.route).coerceAtMost(maxCompactWidth)
     val transition = updateTransition(targetState = target, label = "referenceGlassMorph")
-    val animatedWidth by transition.animateFloat(
-        transitionSpec = { spring(dampingRatio = 0.95f, stiffness = if (targetState == GlassMenuState.Expanded) 740f else 1000f, visibilityThreshold = 0.5f) },
-        label = "glassWidth"
-    ) {
-        when (it) {
-            GlassMenuState.Expanded -> 358f
-            GlassMenuState.Pill, GlassMenuState.Hidden -> compactWidth
-            GlassMenuState.HiddenAfterExpanded -> 250f
-        }
-    }
     val sidebarExpandProgress by transition.animateFloat(
-        transitionSpec = { spring(dampingRatio = 0.95f, stiffness = if (targetState == GlassMenuState.Expanded) 740f else 1000f, visibilityThreshold = 0.005f) },
+        transitionSpec = { sidebarReferenceSpring(25f, 185f, .005f) },
         label = "expand"
     ) { if (it == GlassMenuState.Expanded) 1f else 0f }
     val pillOpacity by transition.animateFloat(
-        transitionSpec = { spring(dampingRatio = 0.95f, stiffness = if (targetState == GlassMenuState.Expanded) 740f else 1000f, visibilityThreshold = 0.005f) },
+        transitionSpec = { sidebarReferenceSpring(25f, 185f, .005f) },
         label = "pillOpacity"
     ) { if (it == GlassMenuState.Pill) 1f else 0f }
     val backgroundOpacity by transition.animateFloat(
-        transitionSpec = { spring(dampingRatio = 0.95f, stiffness = if (targetState == GlassMenuState.Expanded) 740f else 1000f, visibilityThreshold = 0.005f) },
+        transitionSpec = { sidebarReferenceSpring(25f, 185f, .005f) },
         label = "background"
     ) { if (it == GlassMenuState.Pill || it == GlassMenuState.Expanded) 1f else 0f }
     val pillScaleProgress by transition.animateFloat(
-        transitionSpec = { spring(dampingRatio = 0.95f, stiffness = if (targetState == GlassMenuState.Expanded) 740f else 1000f, visibilityThreshold = 0.005f) },
+        transitionSpec = { sidebarReferenceSpring(25f, 185f, .005f) },
         label = "pillScale"
     ) { if (it == GlassMenuState.Hidden) 0f else 1f }
     // The compact title has an additional independent ease-out envelope.
@@ -2555,7 +2561,7 @@ private fun ModernSidebarScaffold(
                 10f * (drawerItems.size - 1).coerceAtLeast(0) + 19f).coerceAtMost(1010f)
             val expandedHeight = navigationHeight
             val inset = ((59f - 24f * progress) * glassUnit).dp
-            val glassWidth = (animatedWidth.coerceIn(60f, maxOf(358f, compactWidth)) * glassUnit).dp
+            val glassWidth = (sidebarReferenceWidth(progress, compactOpacity, compactWidth) * glassUnit).dp
             val glassHeight = ((60f + (expandedHeight - 60f) * progress) * glassUnit).dp
             val glassShape = RoundedCornerShape(((30f + 22f * progress) * glassUnit).dp)
             val listOffset = 35f - (59f - 24f * progress)
@@ -2734,7 +2740,7 @@ private fun ModernSidebarScaffold(
                     }
             ) {
                 // Only the background sibling receives material effects.
-                Box(Modifier.fillMaxSize().sidebarGlassSurface(gridShape, glassUnit, gpuMaterial))
+                Box(Modifier.fillMaxSize().sidebarGlassSurface(gridShape, glassUnit, gpuMaterial, shadowOpacity = .2f))
                 SidebarProfilePicker(
                     profiles = profileChoices,
                     activeId = activeProfileId,
