@@ -453,9 +453,12 @@ open class MainActivity : ComponentActivity() {
         sidebarTrace("Startup/activityPluginHooks") { PluginRuntimeHooks.onActivityCreate(this) }
 
         window?.decorView?.post {
-            sidebarTrace("Startup/displayCapabilities") {
-                val snapshot = com.nuvio.tv.core.player.DisplayCapabilities.detect(this)
-                com.nuvio.tv.core.player.DisplayCapabilities.logSummary(snapshot)
+            val display = window?.decorView?.display
+            lifecycleScope.launch(Dispatchers.IO) {
+                sidebarTrace("Startup/displayCapabilities") {
+                    val snapshot = com.nuvio.tv.core.player.DisplayCapabilities.detect(display)
+                    com.nuvio.tv.core.player.DisplayCapabilities.logSummary(snapshot)
+                }
             }
         }
 
