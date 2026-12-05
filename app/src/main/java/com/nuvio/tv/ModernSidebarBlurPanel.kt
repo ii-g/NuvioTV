@@ -6,6 +6,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -561,14 +562,21 @@ internal fun SidebarProfilePicker(
                                     up = requesters.getOrNull(index - 2) ?: FocusRequester.Cancel
                                     down = requesters.getOrNull(index + 2) ?: FocusRequester.Cancel
                                 }
-                                .clickable(enabled = enabled) {
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
+                                    enabled = enabled
+                                ) {
                                     if (interactive && !switching) {
                                         if (profile == null) onAddProfile() else onChoose(profile.id)
                                     }
                                 }
                         ) {
                             Column(
-                                Modifier.fillMaxSize().graphicsLayer { alpha = opacity.coerceIn(0f, 1f); compositingStrategy = CompositingStrategy.ModulateAlpha }
+                                Modifier.fillMaxSize().then(if (opacity >= 1f) Modifier else Modifier.graphicsLayer {
+                                    alpha = opacity.coerceIn(0f, 1f)
+                                    compositingStrategy = CompositingStrategy.ModulateAlpha
+                                })
                                     .semantics { selected = profile?.id == activeId },
                                 horizontalAlignment = Alignment.CenterHorizontally
                             ) {
