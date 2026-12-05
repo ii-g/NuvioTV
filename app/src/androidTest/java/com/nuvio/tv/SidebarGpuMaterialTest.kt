@@ -1,6 +1,12 @@
 package com.nuvio.tv
 
 import android.os.Build
+import androidx.tv.material3.MaterialTheme
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
 import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.focus.focusRestorer
@@ -74,6 +80,70 @@ class SidebarGpuMaterialTest {
             }
             compose.onNodeWithTag(tag).assertIsFocused()
         }
+    }
+
+    @Test fun compactLabelFitsEnglishBosnianArabicAndLongTranslations() {
+        val label = mutableStateOf("Switch Profile")
+        val rtl = mutableStateOf(false)
+        var overflow = true
+        compose.setContent {
+            MaterialTheme {
+                CompositionLocalProvider(LocalLayoutDirection provides
+                    if (rtl.value) LayoutDirection.Rtl else LayoutDirection.Ltr) {
+                    val scale = .5f
+                    val width = sidebarCompactWidth(label.value, scale)
+                    SidebarCompactContent(
+                        item = DrawerItem("test", label.value),
+                        referenceScale = scale,
+                        opacity = 1f, contentFade = 1f, scale = 1f,
+                        pivotX = if (rtl.value) 1f else 0f, pivotY = .5f,
+                        modifier = Modifier.width((width * scale).dp),
+                        interactive = false,
+                        onTextLayout = { overflow = it.hasVisualOverflow },
+                        onExpand = {}
+                    )
+                }
+            }
+        }
+        for ((text, rightToLeft) in listOf(
+            "Switch Profile" to false, "Calendar" to false, "Settings" to false,
+            "Početna" to false, "Otkrij" to false, "Postavke" to false,
+            "Biblioteka" to false, "Promijeni profil" to false,
+            "Benutzerprofil wechseln" to false, "تبديل ملف التعريف" to true,
+            "المكتبة" to true
+        )) {
+            compose.runOnIdle { label.value = text; rtl.value = rightToLeft }
+            compose.waitForIdle()
+            compose.runOnIdle { assertTrue("Label must fit: $text", !overflow) }
+        }
+    }
+
+    @Test fun pickerRetainsFocusDuringReturnWithoutInvokingProfileAction() {
+        val pickerFocus = FocusRequester()
+        val headerFocus = FocusRequester()
+        val returning = mutableStateOf(false)
+        val menuVisible = mutableStateOf(false)
+        var clicked = false
+        compose.setContent {
+            Box(Modifier.size(300.dp)) {
+                if (menuVisible.value) {
+                    Box(Modifier.size(40.dp).focusRequester(headerFocus)
+                        .focusable().testTag("profileHeader"))
+                }
+                SidebarProfilePicker(
+                    profiles = listOf(SidebarProfileChoice(1, "Test", "#FF0000", null)),
+                    activeId = 1, referenceScale = .5f, opacity = if (returning.value) 0f else 1f,
+                    enabled = true, interactive = !returning.value, switching = false,
+                    focusRequester = pickerFocus,
+                    onChoose = { clicked = true }, onAddProfile = { clicked = true }
+                )
+            }
+        }
+        compose.runOnIdle { assertTrue(pickerFocus.requestFocus()) }
+        compose.runOnIdle { returning.value = true; menuVisible.value = true }
+        compose.waitForIdle()
+        compose.runOnIdle { assertTrue(headerFocus.requestFocus()); assertTrue(!clicked) }
+        compose.onNodeWithTag("profileHeader").assertIsFocused()
     }
 
     @Test fun closingKeyDoesNotLeakRepeatOrReleaseToContent() {
