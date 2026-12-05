@@ -34,6 +34,10 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.SdkSuppress
+import com.nuvio.tv.sidebar.render.SidebarGpuMaterial
+import com.nuvio.tv.sidebar.render.rememberSidebarGpuMaterial
+import com.nuvio.tv.sidebar.render.sidebarGpuBackdrop
+import com.nuvio.tv.sidebar.render.sidebarGpuSource
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -240,19 +244,13 @@ class SidebarGpuMaterialTest {
         compose.waitForIdle()
     }
 
-    @Test @SdkSuppress(minSdkVersion = 33)
-    fun customShadersCompileWithoutPlatformFallback() {
-        assertNotNull(SidebarGpuEffects.referenceBlur(androidx.compose.ui.unit.IntSize(49,28)))
-        assertNotNull(SidebarGpuEffects.referenceMaterial())
-    }
-
     @Test @SdkSuppress(minSdkVersion = 31)
     fun materialFollowsTwoPanelsAndPreservesNeutralGray() {
         compose.setContent {
             val material = rememberSidebarGpuMaterial(true, 18f)
             SideEffect { assertNotNull(material) }
             Box(Modifier.size(280.dp, 200.dp).testTag("root")) {
-                Column(Modifier.fillMaxSize().then(material?.sourceModifier() ?: Modifier)) {
+                Column(Modifier.fillMaxSize().sidebarGpuSource(material, true)) {
                     Box(Modifier.fillMaxWidth().weight(1f).background(Color.Red))
                     Box(Modifier.fillMaxWidth().weight(1f).background(Color.Blue))
                 }
@@ -287,7 +285,7 @@ class SidebarGpuMaterialTest {
             val material = rememberSidebarGpuMaterial(true, 12f)
             SideEffect { engine = material; assertNotNull(material) }
             Box(Modifier.size(240.dp, 240.dp)) {
-                Column(Modifier.fillMaxSize().then(material?.sourceModifier() ?: Modifier)) {
+                Column(Modifier.fillMaxSize().sidebarGpuSource(material, true)) {
                     Row(Modifier.fillMaxWidth().weight(1f)) {
                         Box(Modifier.weight(1f).fillMaxSize().background(Color.Red))
                         Box(Modifier.weight(1f).fillMaxSize().background(Color.Green))
@@ -437,7 +435,7 @@ class SidebarGpuMaterialTest {
         compose.setContent {
             val material = rememberSidebarGpuMaterial(true, 20f)
             Box(Modifier.size(180.dp, 180.dp)) {
-                Box(Modifier.fillMaxSize().then(material?.sourceModifier() ?: Modifier)
+                Box(Modifier.fillMaxSize().sidebarGpuSource(material, true)
                     .background(Color(0xFF808080)))
                 Box(Modifier.offset(40.dp,40.dp).size(80.dp).background(Color.Green)
                     .sidebarGpuBackdrop(material).testTag("gray"))

@@ -1,4 +1,4 @@
-package com.nuvio.tv
+package com.nuvio.tv.sidebar.render
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue

@@ -70,6 +70,8 @@ import androidx.tv.material3.Card
 import androidx.tv.material3.CardDefaults
 import androidx.tv.material3.Icon
 import androidx.tv.material3.Text
+import com.nuvio.tv.sidebar.render.SidebarGpuMaterial
+import com.nuvio.tv.sidebar.render.sidebarGpuBackdrop
 import com.nuvio.tv.ui.components.BrandWordmark
 import com.nuvio.tv.ui.components.ProfileAvatarCircle
 import com.nuvio.tv.ui.util.contentTextDirection

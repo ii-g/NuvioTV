@@ -1,5 +1,9 @@
 package com.nuvio.tv
 
+import com.nuvio.tv.sidebar.render.DEFAULT_SIDEBAR_BLUR_RADIUS
+import com.nuvio.tv.sidebar.render.rememberSidebarGpuMaterial
+import com.nuvio.tv.sidebar.render.sidebarGpuSource
+import com.nuvio.tv.sidebar.render.supportsModernSidebarBlur
 import com.nuvio.tv.ui.util.isRtlLayout
 import android.content.Context
 import android.content.Intent
@@ -2402,7 +2406,7 @@ private fun ModernSidebarScaffold(
         (surfaceVisible || showProfilePicker || pickerAnimating)
     val gpuMaterial = rememberSidebarGpuMaterial(
         active = gpuMaterialActive,
-        radiusPx = with(density) { (SidebarMaterialMath.REFERENCE_RADIUS * glassUnit).dp.toPx() }
+        radiusPx = with(density) { (DEFAULT_SIDEBAR_BLUR_RADIUS * glassUnit).dp.toPx() }
     )
 
     // Keep the content draw modifier instance stable through menu animation frames.

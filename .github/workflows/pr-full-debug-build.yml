@@ -6,15 +6,14 @@ on:
     branches: [dev]
   workflow_dispatch:
   push:
-    branches: [apple-tv-gpu-material]
+    branches: [apple-tv-gpu-material, sidebar-renderer-library]
     paths:
       - '.github/workflows/pr-full-debug-build.yml'
       - 'app/src/main/java/com/nuvio/tv/MainActivity.kt'
       - 'app/src/main/java/com/nuvio/tv/ModernSidebarBlurPanel.kt'
       - 'app/src/main/java/com/nuvio/tv/SidebarGlRenderer.kt'
       - 'app/src/main/java/com/nuvio/tv/SidebarGlassEngine.kt'
-      - 'app/src/main/java/com/nuvio/tv/SidebarGpuMaterial.kt'
-      - 'app/src/test/java/com/nuvio/tv/SidebarMaterialMathTest.kt'
+      - 'sidebar-renderer/**'
       - 'app/src/androidTest/java/com/nuvio/tv/SidebarGpuMaterialTest.kt'
       - 'app/src/main/java/com/nuvio/tv/ui/screens/settings/LayoutHomeSettings.kt'
       - 'app/src/androidTest/java/com/nuvio/tv/SidebarGlRendererTest.kt'
@@ -60,7 +59,7 @@ jobs:
           fi
 
       - name: Configure official Nuvio Cloud client defaults
-        if: github.ref == 'refs/heads/apple-tv-gpu-material'
+        if: github.ref_name == 'apple-tv-gpu-material' || github.ref_name == 'sidebar-renderer-library'
         env:
           # Public client configuration published by NuvioMedia/self-host.
           CLOUD_URL: 'https://api.nuvio.tv'
@@ -119,7 +118,7 @@ jobs:
           python3 native/usenet/scripts/check_prebuilts.py
 
       - name: Test updater and Usenet and build fullDebug APK
-        run: ./gradlew :app:testFullDebugUnitTest --tests 'com.nuvio.tv.updater.*' --tests '*Usenet*' --tests '*Newznab*' --tests '*NntpProvider*' --tests '*UnplayableReleases*' --tests '*StreamFallbackSession*' --tests '*StreamAutoPlaySelector*' --tests '*StreamRepositoryPluginIsolation*' --tests '*PlayerPlayPauseTest' --tests '*PlayerStartupPlaybackPolicyTest' --tests '*SidebarMaterialMathTest' :app:assembleFullDebug :app:assembleFullDebugAndroidTest --stacktrace
+        run: ./gradlew :sidebar-renderer:testDebugUnitTest :app:testFullDebugUnitTest --tests 'com.nuvio.tv.updater.*' --tests '*Usenet*' --tests '*Newznab*' --tests '*NntpProvider*' --tests '*UnplayableReleases*' --tests '*StreamFallbackSession*' --tests '*StreamAutoPlaySelector*' --tests '*StreamRepositoryPluginIsolation*' --tests '*PlayerPlayPauseTest' --tests '*PlayerStartupPlaybackPolicyTest' :app:assembleFullDebug :app:assembleFullDebugAndroidTest --stacktrace
 
       - name: Stage identifiable GPU material APK
         run: |
@@ -135,14 +134,14 @@ jobs:
           retention-days: 7
 
       - name: Enable KVM for Android 8 emulator
-        if: github.ref == 'refs/heads/apple-tv-gpu-material'
+        if: github.ref_name == 'apple-tv-gpu-material' || github.ref_name == 'sidebar-renderer-library'
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
 
       - name: Run safe fallback instrumentation on Android 8
-        if: github.ref == 'refs/heads/apple-tv-gpu-material'
+        if: github.ref_name == 'apple-tv-gpu-material' || github.ref_name == 'sidebar-renderer-library'
         timeout-minutes: 25
         uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -154,7 +153,7 @@ jobs:
           script: ./gradlew :app:connectedFullDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.nuvio.tv.SidebarGpuMaterialTest --stacktrace
 
       - name: Run GPU material instrumentation on Android 13
-        if: github.ref == 'refs/heads/apple-tv-gpu-material'
+        if: github.ref_name == 'apple-tv-gpu-material' || github.ref_name == 'sidebar-renderer-library'
         timeout-minutes: 25
         uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -163,4 +162,6 @@ jobs:
           arch: x86_64
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
           disable-animations: true
-          script: ./gradlew :app:connectedFullDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.nuvio.tv.SidebarGpuMaterialTest --stacktrace
+          script: |
+            ./gradlew :app:connectedFullDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.nuvio.tv.SidebarGpuMaterialTest --stacktrace
+            ./gradlew :sidebar-renderer:connectedDebugAndroidTest --stacktrace
