@@ -48,7 +48,6 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -248,9 +247,9 @@ internal fun ModernSidebarBlurPanel(
 internal fun sidebarCompactTextStyle(referenceScale: Float, switchingProfile: Boolean = false): TextStyle =
     LocalTextStyle.current.copy(
         fontSize = ((if (switchingProfile) 25f else 29f) * referenceScale).sp,
-        fontWeight = if (switchingProfile) FontWeight.Normal else FontWeight.Bold,
+        fontWeight = if (switchingProfile) FontWeight.Medium else FontWeight.Bold,
         letterSpacing = ((if (switchingProfile) .15f else .4f) * referenceScale).sp,
-        lineHeight = ((if (switchingProfile) 32f else 36f) * referenceScale).sp
+        lineHeight = ((if (switchingProfile) 30f else 36f) * referenceScale).sp
     )
 
 @Composable
@@ -502,7 +501,7 @@ private fun GlassProfileItem(
                 if (focused) Text(
                     text = stringResource(R.string.sidebar_switch_profile),
                     color = Color.White.copy(alpha = 0.65f),
-                    fontSize = (19 * referenceScale).sp, maxLines = 1,
+                    fontSize = (21 * referenceScale).sp, fontWeight = FontWeight.Medium, maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     textAlign = textAlignment, modifier = Modifier.fillMaxWidth()
                 )
@@ -615,7 +614,12 @@ internal fun SidebarProfilePicker(
                                 Text(profile?.name ?: stringResource(R.string.profile_add),
                                     color = if (focused) Color.White else Color.White.copy(alpha = 0.5f),
                                     fontSize = (23 * referenceScale).sp,
-                                    fontWeight = FontWeight.Normal,
+                                    fontWeight = FontWeight.Medium,
+                                    style = LocalTextStyle.current.copy(shadow = if (focused) Shadow(
+                                        color = Color.Black.copy(alpha = .4f),
+                                        offset = Offset(0f, with(LocalDensity.current) { (4f * referenceScale).dp.toPx() }),
+                                        blurRadius = with(LocalDensity.current) { (4f * referenceScale).dp.toPx() }
+                                    ) else null),
                                     letterSpacing = (-.1f * referenceScale).sp,
                                     lineHeight = (30f * referenceScale).sp,
                                     textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis,
