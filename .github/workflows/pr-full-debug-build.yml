@@ -6,7 +6,7 @@ on:
     branches: [dev]
   workflow_dispatch:
   push:
-    branches: [apple-tv-gpu-material, sidebar-renderer-library, sidebar-opengl-backdrop]
+    branches: [apple-tv-gpu-material, sidebar-renderer-library, sidebar-opengl-backdrop, sidebar-shared-rendering]
     paths:
       - '.github/workflows/pr-full-debug-build.yml'
       - 'app/src/main/java/com/nuvio/tv/MainActivity.kt'
@@ -31,7 +31,9 @@ jobs:
     runs-on: ubuntu-latest
     env:
       SIDEBAR_OPEN_GL: ${{ github.ref_name == 'sidebar-opengl-backdrop' }}
-      SIDEBAR_APK_NAME: ${{ github.ref_name == 'sidebar-opengl-backdrop' && 'nuvio-sidebar-opengl-debug.apk' || 'nuvio-gpu-material-cloud-debug.apk' }}
+      SIDEBAR_APK_NAME: >-
+        ${{ github.ref_name == 'sidebar-shared-rendering' && 'nuvio-sidebar-shared-rendering-debug.apk' ||
+            github.ref_name == 'sidebar-opengl-backdrop' && 'nuvio-sidebar-opengl-debug.apk' || 'nuvio-gpu-material-cloud-debug.apk' }}
 
     steps:
       - name: Checkout
@@ -62,7 +64,7 @@ jobs:
           fi
 
       - name: Configure official Nuvio Cloud client defaults
-        if: github.ref_name == 'apple-tv-gpu-material' || github.ref_name == 'sidebar-renderer-library' || github.ref_name == 'sidebar-opengl-backdrop'
+        if: github.ref_name == 'apple-tv-gpu-material' || github.ref_name == 'sidebar-renderer-library' || github.ref_name == 'sidebar-opengl-backdrop' || github.ref_name == 'sidebar-shared-rendering'
         env:
           # Public client configuration published by NuvioMedia/self-host.
           CLOUD_URL: 'https://api.nuvio.tv'
@@ -125,9 +127,7 @@ jobs:
 
       - name: Stage identifiable GPU material APK
         run: |
-          if [[ "$SIDEBAR_OPEN_GL" == 'true' ]]; then
-            grep -Fq 'SIDEBAR_OPEN_GL = true' app/build/generated/source/buildConfig/full/debug/com/nuvio/tv/BuildConfig.java
-          fi
+          grep -Fq "SIDEBAR_OPEN_GL = $SIDEBAR_OPEN_GL;" app/build/generated/source/buildConfig/full/debug/com/nuvio/tv/BuildConfig.java
           mkdir -p "$RUNNER_TEMP/glass-preview"
           cp app/build/outputs/apk/full/debug/app-full-universal-debug.apk "$RUNNER_TEMP/glass-preview/$SIDEBAR_APK_NAME"
 
@@ -140,7 +140,7 @@ jobs:
           retention-days: 7
 
       - name: Enable KVM for Android emulators
-        if: github.ref_name == 'apple-tv-gpu-material' || github.ref_name == 'sidebar-renderer-library' || github.ref_name == 'sidebar-opengl-backdrop'
+        if: github.ref_name == 'apple-tv-gpu-material' || github.ref_name == 'sidebar-renderer-library' || github.ref_name == 'sidebar-opengl-backdrop' || github.ref_name == 'sidebar-shared-rendering'
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
@@ -183,3 +183,15 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
           disable-animations: true
           script: ./gradlew :sidebar-renderer:connectedDebugAndroidTest --stacktrace
+
+      - name: Run sidebar material and profile picker tests on Android 14
+        if: github.ref_name == 'sidebar-shared-rendering'
+        timeout-minutes: 25
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+          disable-animations: true
+          script: ./gradlew :app:connectedFullDebugAndroidTest -PsidebarOpenGl=false -Pandroid.testInstrumentationRunnerArguments.class=com.nuvio.tv.SidebarGpuMaterialTest --stacktrace

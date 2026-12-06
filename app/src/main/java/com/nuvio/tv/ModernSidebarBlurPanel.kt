@@ -72,6 +72,7 @@ import androidx.tv.material3.Icon
 import androidx.tv.material3.Text
 import com.nuvio.tv.sidebar.render.SidebarGpuMaterial
 import com.nuvio.tv.sidebar.render.sidebarGpuBackdrop
+import com.nuvio.tv.ui.theme.NuvioMotion
 import com.nuvio.tv.ui.components.BrandWordmark
 import com.nuvio.tv.ui.components.ProfileAvatarCircle
 import com.nuvio.tv.ui.util.contentTextDirection
@@ -545,8 +546,9 @@ internal fun SidebarProfilePicker(
     onAddProfile: () -> Unit
 ) {
     val entries = if (profiles.size < 6) profiles.map { it as SidebarProfileChoice? } + listOf(null) else profiles
-    val requesters = remember(entries.map { it?.id }, focusRequester) {
-        entries.mapIndexed { index, _ -> if (index == 0) focusRequester else FocusRequester() }
+    val initialFocusIndex = entries.indexOfFirst { it?.id == activeId }.coerceAtLeast(0)
+    val requesters = remember(entries.map { it?.id }, initialFocusIndex, focusRequester) {
+        entries.mapIndexed { index, _ -> if (index == initialFocusIndex) focusRequester else FocusRequester() }
     }
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     Column(
@@ -561,8 +563,8 @@ internal fun SidebarProfilePicker(
                     key(profile?.id ?: -1) {
                         var focused by remember { mutableStateOf(false) }
                         val zoom by animateFloatAsState(
-                            targetValue = if (focused) 1.125f else 1f,
-                            animationSpec = tween(120), label = "profileAvatarZoom"
+                            targetValue = if (focused && !switching) 1.08f else 1f,
+                            animationSpec = NuvioMotion.focusSpring(), label = "profileAvatarZoom"
                         )
                         val previous = if (column == 1) requesters[index - 1] else FocusRequester.Cancel
                         val next = if (column == 0 && index + 1 < entries.size) requesters[index + 1] else FocusRequester.Cancel

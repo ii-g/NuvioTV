@@ -31,6 +31,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.SdkSuppress
@@ -162,6 +163,27 @@ class SidebarGpuMaterialTest {
         compose.waitForIdle()
         compose.runOnIdle { assertTrue(headerFocus.requestFocus()); assertTrue(!clicked) }
         compose.onNodeWithTag("profileHeader").assertIsFocused()
+    }
+
+    @Test fun pickerFocusStartsOnTheActiveProfile() {
+        val pickerFocus = FocusRequester()
+        compose.setContent {
+            Box(Modifier.size(300.dp)) {
+                SidebarProfilePicker(
+                    profiles = listOf(
+                        SidebarProfileChoice(1, "First profile", "#FF0000", null),
+                        SidebarProfileChoice(2, "Active profile", "#0000FF", null)
+                    ),
+                    activeId = 2, referenceScale = .5f, opacity = 1f,
+                    enabled = true, switching = false, focusRequester = pickerFocus,
+                    onChoose = {}, onAddProfile = {}
+                )
+            }
+        }
+
+        compose.runOnIdle { assertTrue(pickerFocus.requestFocus()) }
+        compose.onNodeWithText("Active profile").assertIsFocused()
+        compose.onNodeWithText("First profile").assertIsNotFocused()
     }
 
     @Test fun profileBackGestureIsConsumedBeforeDestinationNavigation() {

@@ -2212,7 +2212,6 @@ private fun ModernSidebarScaffold(
         returningFromProfiles = true
         diagnostics.mark("profile_return_start")
         showProfilePicker = false
-        // Reference dismisses the grid and expands the menu in the same event.
         // Keep the old focus target until the header accepts the handoff.
         isSidebarExpanded = true
         pendingSidebarFocusRequest = true
@@ -2309,12 +2308,12 @@ private fun ModernSidebarScaffold(
             profilePickerMotion.snapTo(0f)
             return@LaunchedEffect
         }
+        val motion = NuvioMotion.tokens
         profilePickerMotion.animateTo(
             targetValue = if (showProfilePicker) 1f else 0f,
-            animationSpec = sidebarReferenceSpring(
-                damping = if (showProfilePicker) 25f else 50f,
-                stiffness = if (showProfilePicker) 185f else 155f,
-                visibilityThreshold = .005f
+            animationSpec = tween(
+                durationMillis = if (showProfilePicker) motion.durations.medium else motion.durations.fast,
+                easing = if (showProfilePicker) motion.easings.emphasized else motion.easings.standard
             )
         )
         if (!showProfilePicker && profileGridAnimationActive) {
@@ -2391,19 +2390,8 @@ private fun ModernSidebarScaffold(
         target == GlassMenuState.Pill || target == GlassMenuState.Expanded ||
             surfaceAnimationVisible || pendingContentFocusTransfer
         )
-    // Present the first root content frame before allocating the material's GPU
-    // targets. An explicit menu interaction takes priority over this warm-up.
-    var firstRootFrameDrawn by remember { mutableStateOf(false) }
-    LaunchedEffect(showSidebar) {
-        if (showSidebar && !firstRootFrameDrawn) {
-            repeat(2) { withFrameNanos { } }
-            firstRootFrameDrawn = true
-            diagnostics.mark("root_first_frames")
-        }
-    }
     val gpuMaterialActive = modernSidebarBlurEnabled && showSidebar && !profilePinVisible &&
-        (firstRootFrameDrawn || isSidebarExpanded || showProfilePicker) &&
-        (surfaceVisible || showProfilePicker || pickerAnimating)
+        (surfaceVisible || pickerAnimating)
     val gpuMaterial = rememberSidebarGpuMaterial(
         active = gpuMaterialActive,
         radiusPx = with(density) { (DEFAULT_SIDEBAR_BLUR_RADIUS * glassUnit).dp.toPx() },
@@ -2757,10 +2745,7 @@ private fun ModernSidebarScaffold(
             }
         }
         }
-        // Separate restart scope for the profile overlay; its spring never
-        // recomposes the menu surface or the NavHost.
-        // Apple collapses navigation to the switch-profile pill and opens a
-        // separate two-column grid anchored below it (not inside the menu).
+        // Keep profile motion local to this overlay so the NavHost and menu stay stable.
         SidebarVisualScope {
         if (showSidebar && (profileOverlayOwnsFocus || pickerAnimating)) {
             val count = (profileChoices.size + if (profileChoices.size < 6) 1 else 0).coerceAtLeast(1)
@@ -2775,9 +2760,10 @@ private fun ModernSidebarScaffold(
                         // geometry and avatar children remain unchanged per frame.
                         val gridProgress = profilePickerMotion.value.coerceIn(0f, 1f)
                         alpha = gridProgress
-                        scaleX = 0.5f + 0.5f * gridProgress
+                        scaleX = 0.96f + 0.04f * gridProgress
                         scaleY = scaleX
-                        transformOrigin = TransformOrigin(if (isRtl) 1f else 0f, 0f)
+                        translationY = (24 * glassUnit).dp.toPx() * (1f - gridProgress)
+                        transformOrigin = TransformOrigin.Center
                     }
                     .onPreviewKeyEvent { event ->
                         if (event.type != KeyEventType.KeyDown || !showProfilePicker) return@onPreviewKeyEvent false
@@ -2789,8 +2775,9 @@ private fun ModernSidebarScaffold(
                             else -> null
                         }
                         if (direction != null) {
+                            if (profileSwitchBusy) return@onPreviewKeyEvent true
                             val moved = focusManager.moveFocus(direction)
-                            if (!moved && !profileSwitchBusy && !profilePinVisible &&
+                            if (!moved && !profilePinVisible &&
                                 (event.key == Key.DirectionUp || event.key == (if (isRtl) Key.DirectionLeft else Key.DirectionRight))) {
                                 returnToMenu()
                             }
