@@ -126,7 +126,7 @@ jobs:
       - name: Stage identifiable GPU material APK
         run: |
           if [[ "$SIDEBAR_OPEN_GL" == 'true' ]]; then
-            rg -q 'SIDEBAR_OPEN_GL = true' app/build/generated/source/buildConfig/full/debug/com/nuvio/tv/BuildConfig.java
+            grep -Fq 'SIDEBAR_OPEN_GL = true' app/build/generated/source/buildConfig/full/debug/com/nuvio/tv/BuildConfig.java
           fi
           mkdir -p "$RUNNER_TEMP/glass-preview"
           cp app/build/outputs/apk/full/debug/app-full-universal-debug.apk "$RUNNER_TEMP/glass-preview/$SIDEBAR_APK_NAME"
