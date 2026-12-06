@@ -23,9 +23,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.captureToImage
@@ -257,13 +259,27 @@ class SidebarGpuMaterialTest {
     }
 
     @Test @SdkSuppress(maxSdkVersion = 30)
-    fun olderAndroidUsesSolidFallback() {
+    fun olderAndroidUsesTranslucentFallback() {
         compose.setContent {
-            val material = rememberSidebarGpuMaterial(true,90f)
+            val material = rememberSidebarGpuMaterial(true, 90f)
             SideEffect { assertNull(material) }
-            Box(Modifier.size(100.dp))
+            Box(Modifier.size(100.dp).background(Color.White).testTag("fallbackSurface")) {
+                Box(
+                    Modifier.fillMaxSize().sidebarGlassSurface(
+                        shape = RoundedCornerShape(12.dp),
+                        referenceScale = .5f,
+                        gpuMaterial = material,
+                        shadowOpacity = 0f
+                    )
+                )
+            }
         }
-        compose.waitForIdle()
+        val pixels = compose.onNodeWithTag("fallbackSurface").captureToImage().toPixelMap()
+        val center = pixels[pixels.width / 2, pixels.height / 2]
+        val expected = Color(0xFF363638).copy(alpha = .90f).compositeOver(Color.White)
+        assertEquals(expected.red, center.red, .02f)
+        assertEquals(expected.green, center.green, .02f)
+        assertEquals(expected.blue, center.blue, .02f)
     }
 
     @Test @SdkSuppress(minSdkVersion = 31)

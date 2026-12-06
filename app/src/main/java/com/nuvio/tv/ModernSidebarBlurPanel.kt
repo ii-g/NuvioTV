@@ -72,6 +72,7 @@ import androidx.tv.material3.Icon
 import androidx.tv.material3.Text
 import com.nuvio.tv.sidebar.render.SidebarGpuMaterial
 import com.nuvio.tv.sidebar.render.sidebarGpuBackdrop
+import com.nuvio.tv.sidebar.render.supportsModernSidebarBlur
 import com.nuvio.tv.ui.theme.NuvioMotion
 import com.nuvio.tv.ui.components.BrandWordmark
 import com.nuvio.tv.ui.components.ProfileAvatarCircle
@@ -91,7 +92,6 @@ private val GlassSelectedColor = Color.White.copy(alpha = 0.10f)
 
 internal data class SidebarProfileChoice(val id: Int, val name: String, val colorHex: String, val avatarUrl: String?)
 
-// Solid fallback is always drawn first; GPU material replaces it when ready.
 @Composable
 internal fun Modifier.sidebarGlassSurface(
     shape: RoundedCornerShape,
@@ -99,8 +99,8 @@ internal fun Modifier.sidebarGlassSurface(
     gpuMaterial: SidebarGpuMaterial?,
     shadowOpacity: Float = 0.4f
 ): Modifier {
-    // Dark SystemGray5 / hairline tokens measured from the reference default theme.
-    val tint = Color(0xFF363638)
+    val tintOpacity = if (supportsModernSidebarBlur) 1f else 0.90f
+    val tint = Color(0xFF363638).copy(alpha = tintOpacity)
     val rim = Color.White.copy(alpha = 0.08f)
     return this
         .shadow((48 * referenceScale).dp, shape, clip = false,
