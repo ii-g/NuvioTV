@@ -1,0 +1,59 @@
+name: Sidebar APK Android 10 Install Check
+
+on:
+  push:
+    branches: [sidebar-android10-install-check]
+    paths:
+      - '.github/workflows/sidebar-android10-install-check.yml'
+      - '.github/scripts/check-sidebar-android10-install.sh'
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  install-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download the original build 105 APK
+        uses: actions/download-artifact@v8
+        with:
+          github-token: ${{ github.token }}
+          run-id: 47701124028
+          artifact-ids: 16010096495
+          path: ${{ runner.temp }}/sidebar-install-check/105
+
+      - name: Download the original build 103 APK
+        uses: actions/download-artifact@v8
+        with:
+          github-token: ${{ github.token }}
+          run-id: 47671881506
+          artifact-ids: 15996839729
+          path: ${{ runner.temp }}/sidebar-install-check/103
+
+      - name: Verify APK bytes and supported ABIs
+        run: |
+          apk_103="$RUNNER_TEMP/sidebar-install-check/103/nuvio-sidebar-shared-rendering-debug.apk"
+          apk_105="$RUNNER_TEMP/sidebar-install-check/105/nuvio-sidebar-legacy-transparency-debug.apk"
+          printf '93cd5052de66f4220d53c1afe50ecb0d9123d136a7e3ff6bcdd2760cda1ef793  %s\n' "$apk_103" | sha256sum -c -
+          printf '078e88298a653a8e895e5e26909a73f58f1beb7c2c2a21be1e16860c2df46fce  %s\n' "$apk_105" | sha256sum -c -
+          unzip -Z1 "$apk_105" | awk -F/ '$1 == "lib" && $2 != "" {abis[$2] = 1} END {for (abi in abis) print abi; exit !(abis["armeabi-v7a"] && abis["arm64-v8a"] && abis["x86"])}'
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Test installation and upgrade on Android TV 10
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 29
+          target: android-tv
+          arch: x86
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+          script: bash .github/scripts/check-sidebar-android10-install.sh
