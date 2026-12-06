@@ -141,6 +141,7 @@ android {
         targetSdk = 36
         versionCode = 1084
         versionName = "1.2.0-beta.5"
+        buildConfigField("boolean", "SIDEBAR_OPEN_GL", "false")
 
         buildConfigField("String", "PARENTAL_GUIDE_API_URL", "\"${localProperties.getProperty("PARENTAL_GUIDE_API_URL", "")}\"")
         buildConfigField("String", "INTRODB_API_URL", "\"${localProperties.getProperty("INTRODB_API_URL", "")}\"")
@@ -231,6 +232,7 @@ android {
             isMinifyEnabled = false
 
             buildConfigField("boolean", "IS_DEBUG_BUILD", "true")
+            buildConfigField("boolean", "SIDEBAR_OPEN_GL", parseBooleanProperty(providers.gradleProperty("sidebarOpenGl").orNull).toString())
             buildConfigField("String", "SENTRY_ENVIRONMENT", buildConfigString("debug"))
 
             // Dev environment (from local.dev.properties)

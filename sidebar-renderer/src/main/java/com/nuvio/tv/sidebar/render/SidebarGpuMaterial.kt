@@ -7,6 +7,7 @@ import androidx.annotation.ChecksSdkIntAtLeast
 import androidx.annotation.RequiresApi
 import androidx.annotation.VisibleForTesting
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
@@ -48,9 +49,10 @@ class SidebarGpuMaterial internal constructor(
     private val blurredLayer: GraphicsLayer,
     private val materialLayer: GraphicsLayer,
     private val radius: Float,
-    private val materialEffect: RenderEffect
+    private val materialEffect: RenderEffect,
+    private val openGl: SidebarBackdropCapture?
 ) {
-    private data class BackdropSize(val source: IntSize, val reduced: IntSize)
+    private data class BackdropSize(val source: IntSize, val reduced: IntSize, val reducedLayer: GraphicsLayer)
 
     private var sourceCoordinates by mutableStateOf<LayoutCoordinates?>(null, neverEqualPolicy())
     private var preparedSize: BackdropSize? = null
@@ -75,6 +77,7 @@ class SidebarGpuMaterial internal constructor(
                     sourceLayer.record(size = IntSize(1, 1)) { }
                     sourceRecorded = false
                     visibleBackdrop = null
+                    openGl?.clear()
                 }
                 drawContent()
                 return@drawWithContent
@@ -83,6 +86,7 @@ class SidebarGpuMaterial internal constructor(
                 size.width <= 0f || size.height <= 0f
             ) {
                 visibleBackdrop = null
+                openGl?.clear()
                 drawContent()
                 return@drawWithContent
             }
@@ -96,9 +100,11 @@ class SidebarGpuMaterial internal constructor(
 
             try {
                 if (preparedSize?.source != dimensions) {
+                    openGl?.clear()
                     preparedSize = traceRender("Sidebar/buildPyramid") { prepareBackdrop(dimensions) }
                 }
                 visibleBackdrop = preparedSize
+                preparedSize?.let { openGl?.capture(it.reducedLayer, it.reduced) }
             } catch (error: RuntimeException) {
                 disableBackdrop(error)
             }
@@ -135,7 +141,7 @@ class SidebarGpuMaterial internal constructor(
         // The material pass belongs to the shared reduced scene. Panels only transform and clip it.
         recordEffectLayer(materialLayer, blurredLayer, inputSize, materialEffect)
         pyramidRecordCount++
-        return BackdropSize(dimensions, inputSize)
+        return BackdropSize(dimensions, inputSize, input)
     }
 
     private fun DrawScope.recordEffectLayer(
@@ -170,6 +176,7 @@ class SidebarGpuMaterial internal constructor(
 
         val sx = size.width / extent.x
         val sy = size.height / extent.y
+        val glFrame = openGl?.imageFor(backdrop.reduced)
         try {
             clipRect {
                 if (start.x < 0f || start.y < 0f || end.x > backdrop.source.width || end.y > backdrop.source.height) {
@@ -181,7 +188,9 @@ class SidebarGpuMaterial internal constructor(
                         backdrop.source.width.toFloat() / backdrop.reduced.width * sx,
                         backdrop.source.height.toFloat() / backdrop.reduced.height * sy,
                         pivot = Offset.Zero
-                    ) { drawLayer(materialLayer) }
+                    ) {
+                        if (glFrame != null) drawImage(glFrame) else drawLayer(materialLayer)
+                    }
                 }
             }
         } catch (error: RuntimeException) {
@@ -192,12 +201,13 @@ class SidebarGpuMaterial internal constructor(
     private fun disableBackdrop(error: RuntimeException) {
         failed = true
         visibleBackdrop = null
+        openGl?.close()
         Log.w("NuvioSidebarGPU", "Material disabled; using solid fallback", error)
     }
 }
 
 @Composable
-fun rememberSidebarGpuMaterial(active: Boolean, radiusPx: Float): SidebarGpuMaterial? {
+fun rememberSidebarGpuMaterial(active: Boolean, radiusPx: Float, useOpenGl: Boolean = false): SidebarGpuMaterial? {
     if (!supportsModernSidebarBlur) return null
     var initialized by remember { mutableStateOf(false) }
     if (active && !initialized) SideEffect { initialized = true }
@@ -208,9 +218,13 @@ fun rememberSidebarGpuMaterial(active: Boolean, radiusPx: Float): SidebarGpuMate
     val horizontal = rememberGraphicsLayer()
     val blurred = rememberGraphicsLayer()
     val material = rememberGraphicsLayer()
-    return remember(source, radiusPx) {
+    val openGl: SidebarBackdropCapture? = if (useOpenGl && Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+        remember(source, radiusPx) { SidebarOpenGlBackdrop() }
+    } else null
+    DisposableEffect(openGl) { onDispose { openGl?.close() } }
+    return remember(source, radiusPx, openGl) {
         runCatching {
-            SidebarGpuMaterial(source, levels, horizontal, blurred, material, radiusPx, SidebarGpuEffects.material())
+            SidebarGpuMaterial(source, levels, horizontal, blurred, material, radiusPx, SidebarGpuEffects.material(), openGl)
         }.onFailure { Log.w("NuvioSidebarGPU", "Unable to initialize material", it) }.getOrNull()
     }
 }
@@ -232,7 +246,7 @@ fun Modifier.sidebarGpuBackdrop(engine: SidebarGpuMaterial?): Modifier {
         }
 }
 
-private inline fun <T> traceRender(name: String, block: () -> T): T {
+internal inline fun <T> traceRender(name: String, block: () -> T): T {
     Trace.beginSection(name)
     return try {
         block()

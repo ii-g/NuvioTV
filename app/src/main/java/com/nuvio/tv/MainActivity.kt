@@ -2406,7 +2406,8 @@ private fun ModernSidebarScaffold(
         (surfaceVisible || showProfilePicker || pickerAnimating)
     val gpuMaterial = rememberSidebarGpuMaterial(
         active = gpuMaterialActive,
-        radiusPx = with(density) { (DEFAULT_SIDEBAR_BLUR_RADIUS * glassUnit).dp.toPx() }
+        radiusPx = with(density) { (DEFAULT_SIDEBAR_BLUR_RADIUS * glassUnit).dp.toPx() },
+        useOpenGl = BuildConfig.SIDEBAR_OPEN_GL
     )
 
     // Keep the content draw modifier instance stable through menu animation frames.
