@@ -378,7 +378,7 @@ class SidebarGpuMaterialTest {
         compose.setContent {
             NuvioTheme {
                 CompositionLocalProvider(LocalLayoutDirection provides layoutDirection.value) {
-                    Box(Modifier.size(220.dp, 140.dp).background(Color.Black)) {
+                    Box(Modifier.size(220.dp, 140.dp).background(Color.Black).testTag("chevronCanvas")) {
                         SidebarPillChevron(
                             referenceScale = 1f,
                             pillOpacity = pillOpacity.value,
@@ -395,13 +395,16 @@ class SidebarGpuMaterialTest {
         arrow.assertExists().assertHasNoClickAction()
 
         fun centerPointFacesRight(): Boolean {
-            val pixels = arrow.captureToImage().toPixelMap()
-            val middle = pixels.width / 2
-            val y = pixels.height / 2
-            val left = (0 until middle).maxOf { pixels[it, y].red }
-            val right = (middle until pixels.width).maxOf { pixels[it, y].red }
-            assertTrue("Chevron tip must be visible on one side", kotlin.math.abs(left - right) > .15f)
-            return right > left
+            val pixels = compose.onNodeWithTag("chevronCanvas").captureToImage().toPixelMap()
+            val strokeRows = (0 until pixels.height).mapNotNull { y ->
+                val lit = (0 until pixels.width).filter { x -> pixels[x, y].red > .45f }
+                if (lit.isEmpty()) null else lit.average()
+            }
+            assertTrue("Chevron stroke must be drawn inside the canvas", strokeRows.size >= 5)
+            val tip = strokeRows[strokeRows.size / 2]
+            val upperArm = strokeRows[strokeRows.size / 5]
+            assertTrue("Chevron tip and arm must be separated", kotlin.math.abs(tip - upperArm) >= 1.0)
+            return tip > upperArm
         }
         assertFalse(centerPointFacesRight())
         compose.runOnIdle { layoutDirection.value = LayoutDirection.Rtl }
