@@ -217,6 +217,9 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
           disable-animations: true
           script: |
+            adb shell wm size 1080x1920
+            adb shell wm density 240
+            adb shell wm user-rotation lock 1
             ./gradlew :app:connectedFullDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.nuvio.tv.SidebarGpuMaterialTest,com.nuvio.tv.ui.screens.profile.ProfileEditorFocusTest --stacktrace
             ./gradlew :sidebar-renderer:connectedDebugAndroidTest --stacktrace
 
@@ -231,3 +234,10 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
           disable-animations: true
           script: ./gradlew :app:connectedFullDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.nuvio.tv.SidebarGpuMaterialTest --stacktrace
+
+      - name: Show failed Android test assertions
+        if: failure()
+        run: |
+          if [ -d app/build/outputs/androidTest-results ]; then
+            find app/build/outputs/androidTest-results -name 'TEST-*.xml' -exec sed -n '/<failure/,/<\/failure>/p' {} +
+          fi
