@@ -1,8 +1,6 @@
 package com.nuvio.tv
 
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.LinearOutSlowInEasing
-import androidx.compose.animation.core.TweenSpec
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
@@ -12,6 +10,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -25,11 +24,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.foundation.Canvas
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Shadow
@@ -55,7 +53,9 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.graphics.graphicsLayer
@@ -76,7 +76,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.util.lerp as lerpFloat
@@ -106,9 +105,6 @@ private val GlassSelectedColor = Color.White.copy(alpha = 0.10f)
 
 internal const val SIDEBAR_COMPACT_HEIGHT = 60f
 internal const val SIDEBAR_PILL_INSET = 59f
-
-internal fun sidebarCompactFadeSpec(visible: Boolean): TweenSpec<Float> =
-    tween(if (visible) 140 else 90, easing = LinearOutSlowInEasing)
 
 internal fun sidebarCompactIndicatorWidth(pillWidth: Float, circleProgress: Float): Float =
     lerpFloat(pillWidth, SIDEBAR_COMPACT_HEIGHT, circleProgress.coerceIn(0f, 1f))
@@ -358,30 +354,47 @@ internal fun SidebarCompactContent(
 }
 
 @Composable
-internal fun SidebarProfileReturnHint(
-    visible: Boolean,
-    indicatorSize: Dp,
+internal fun BoxScope.SidebarPillChevron(
+    referenceScale: Float,
+    pillOpacity: Float,
+    expansionProgress: Float,
+    circleProgress: Float,
     modifier: Modifier = Modifier
 ) {
-    val progress by animateFloatAsState(
-        targetValue = if (visible) 1f else 0f,
-        animationSpec = sidebarCompactFadeSpec(visible),
-        label = "profileReturnHint"
-    )
-    if (progress == 0f) return
+    val opacity = pillOpacity.coerceIn(0f, 1f) * (1f - circleProgress.coerceIn(0f, 1f))
+    if (opacity <= .001f) return
 
-    val slideDirection = if (LocalLayoutDirection.current == LayoutDirection.Rtl) -1f else 1f
-    Icon(
-        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
-        contentDescription = null,
-        tint = NuvioTheme.colors.TextPrimary,
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    val towardContent = if (rtl) -1f else 1f
+    val color = NuvioTheme.colors.TextPrimary
+    val width = 14f
+    val height = 26f
+    Canvas(
         modifier = modifier
-            .size(indicatorSize)
+            .align(Alignment.TopStart)
+            .offset(
+                x = ((SIDEBAR_PILL_INSET - width - 6f) * referenceScale).dp,
+                y = ((SIDEBAR_PILL_INSET + (SIDEBAR_COMPACT_HEIGHT - height) / 2f) * referenceScale).dp
+            )
+            .size(width = (width * referenceScale).dp, height = (height * referenceScale).dp)
             .graphicsLayer {
-                alpha = progress
-                translationX = indicatorSize.toPx() * .2f * (1f - progress) * slideDirection
+                alpha = opacity
+                translationX = (10f * referenceScale).dp.toPx() * expansionProgress.coerceIn(0f, 1f) * towardContent
             }
-    )
+    ) {
+        val endX = size.width * (if (rtl) .26f else .74f)
+        val pointX = size.width - endX
+        val chevron = Path().apply {
+            moveTo(endX, size.height * .12f)
+            lineTo(pointX, center.y)
+            lineTo(endX, size.height * .88f)
+        }
+        drawPath(
+            path = chevron,
+            color = color,
+            style = Stroke(width = (2.4f * referenceScale).dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+        )
+    }
 }
 
 @Composable

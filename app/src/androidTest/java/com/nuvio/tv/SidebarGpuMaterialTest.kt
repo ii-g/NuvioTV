@@ -371,22 +371,50 @@ class SidebarGpuMaterialTest {
         }
     }
 
-    @Test fun profileReturnHintAppearsAndDisappearsWithThePicker() {
-        val pickerVisible = mutableStateOf(false)
+    @Test fun chevronFollowsTheLabeledPillAndMirrorsWithTheLayout() {
+        val layoutDirection = mutableStateOf(LayoutDirection.Ltr)
+        val pillOpacity = mutableStateOf(1f)
+        val circleProgress = mutableStateOf(0f)
         compose.setContent {
             NuvioTheme {
-                SidebarProfileReturnHint(
-                    visible = pickerVisible.value,
-                    indicatorSize = 36.dp,
-                    modifier = Modifier.testTag("profileReturnHint")
-                )
+                CompositionLocalProvider(LocalLayoutDirection provides layoutDirection.value) {
+                    Box(Modifier.size(220.dp, 140.dp).background(Color.Black)) {
+                        SidebarPillChevron(
+                            referenceScale = 1f,
+                            pillOpacity = pillOpacity.value,
+                            expansionProgress = 0f,
+                            circleProgress = circleProgress.value,
+                            modifier = Modifier.testTag("pillChevron")
+                        )
+                    }
+                }
             }
         }
-        val arrow = compose.onNodeWithTag("profileReturnHint")
-        arrow.assertDoesNotExist()
-        compose.runOnIdle { pickerVisible.value = true }
+
+        val arrow = compose.onNodeWithTag("pillChevron")
         arrow.assertExists().assertHasNoClickAction()
-        compose.runOnIdle { pickerVisible.value = false }
+
+        fun centerPointFacesRight(): Boolean {
+            val pixels = arrow.captureToImage().toPixelMap()
+            val middle = pixels.width / 2
+            val y = pixels.height / 2
+            val left = (0 until middle).maxOf { pixels[it, y].red }
+            val right = (middle until pixels.width).maxOf { pixels[it, y].red }
+            assertTrue("Chevron tip must be visible on one side", kotlin.math.abs(left - right) > .15f)
+            return right > left
+        }
+        assertFalse(centerPointFacesRight())
+        compose.runOnIdle { layoutDirection.value = LayoutDirection.Rtl }
+        assertTrue(centerPointFacesRight())
+
+        compose.runOnIdle { circleProgress.value = 1f }
+        arrow.assertDoesNotExist()
+        compose.runOnIdle {
+            circleProgress.value = 0f
+            pillOpacity.value = .4f
+        }
+        arrow.assertExists()
+        compose.runOnIdle { pillOpacity.value = 0f }
         arrow.assertDoesNotExist()
     }
 

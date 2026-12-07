@@ -23,6 +23,7 @@ import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.animateDp
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
@@ -2397,7 +2398,8 @@ private fun ModernSidebarScaffold(
     // This is separate from the spring opacity of the entire compact content.
     val compactFade by animateFloatAsState(
         targetValue = if (target == GlassMenuState.Pill) 1f else 0f,
-        animationSpec = sidebarCompactFadeSpec(target == GlassMenuState.Pill),
+        animationSpec = tween(if (target == GlassMenuState.Pill) 140 else 90,
+            easing = LinearOutSlowInEasing),
         label = "compactContentFade"
     )
     val sidebarBlocksContentKeys by remember { derivedStateOf { sidebarExpandProgress > 0.2f } }
@@ -2606,6 +2608,15 @@ private fun ModernSidebarScaffold(
             val listOffset = 35f - insetUnits
             val pillOffset = SIDEBAR_PILL_INSET - insetUnits
 
+            if (!profilePinVisible) {
+                SidebarPillChevron(
+                    referenceScale = glassUnit,
+                    pillOpacity = compactOpacity,
+                    expansionProgress = progress,
+                    circleProgress = circleProgress
+                )
+            }
+
             // Material alpha is independent of the content alpha. Scale the material
             // around its own center; keep list and title in reference coordinates.
             run {
@@ -2750,17 +2761,6 @@ private fun ModernSidebarScaffold(
                     }
                 }
             }
-        }
-        if (showSidebar) {
-            val arrowSize = 36f
-            SidebarProfileReturnHint(
-                visible = showProfilePicker && !profilePinVisible,
-                indicatorSize = (arrowSize * glassUnit).dp,
-                modifier = Modifier.align(Alignment.TopStart).offset(
-                    x = ((SIDEBAR_PILL_INSET - arrowSize - 8f) * glassUnit).dp,
-                    y = ((SIDEBAR_PILL_INSET + (SIDEBAR_COMPACT_HEIGHT - arrowSize) / 2f) * glassUnit).dp
-                )
-            )
         }
         }
         // Keep profile motion local to this overlay so the NavHost and menu stay stable.
