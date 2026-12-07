@@ -87,7 +87,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.foundation.focusGroup
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
@@ -2208,7 +2207,7 @@ private fun ModernSidebarScaffold(
     val focusManager = LocalFocusManager.current
     val isRtl = isRtlLayout()
     val contentFocusRequester = remember { FocusRequester() }
-    val contentFocusGroup = remember { FocusRequester() }
+    val pageFocusRequester = remember { FocusRequester() }
     val closeKeyGuard = remember { SidebarCloseKeyGuard() }
     val drawerItemFocusRequesters = rememberDrawerItemFocusRequesters(drawerItems)
     val profilePillLabel = stringResource(R.string.sidebar_switch_profile)
@@ -2438,16 +2437,15 @@ private fun ModernSidebarScaffold(
         diagnostics.mark("phase=$diagnosticPhase gpuRequested=$gpuMaterialActive backend=${gpuMaterialActive && gpuMaterial != null}")
     }
 
-    val closingAnimationRunning = transition.isRunning || transition.currentState == GlassMenuState.Expanded || pickerAnimating
-    LaunchedEffect(isSidebarExpanded, sidebarCollapsePending, pendingContentFocusTransfer, showSidebar, closingAnimationRunning, transition.currentState, target) {
-        if (!showSidebar || !pendingContentFocusTransfer || isSidebarExpanded || sidebarCollapsePending || closingAnimationRunning || transition.currentState != target) {
+    val waitingForProfilePicker = closingProfilesToContent && pickerAnimating
+    LaunchedEffect(isSidebarExpanded, sidebarCollapsePending, pendingContentFocusTransfer, showSidebar, waitingForProfilePicker) {
+        if (!showSidebar || !pendingContentFocusTransfer || isSidebarExpanded || sidebarCollapsePending || waitingForProfilePicker) {
             return@LaunchedEffect
         }
-        // The content group survives the overlay; Compose restores its previously
-        // focused descendant. Do this while the old menu focus target still exists.
-        requestSidebarFocus {
-            runCatching { contentFocusGroup.restoreFocusedChild() }.getOrDefault(false) ||
-                contentFocusGroup.tryRequestSidebarFocus() || contentFocusRequester.tryRequestSidebarFocus()
+        repeat(2) { withFrameNanos { } }
+        if (!contentFocusRequester.tryRequestSidebarFocus()) {
+            // Other root pages may not register a content focus target.
+            pageFocusRequester.tryRequestSidebarFocus()
         }
         pendingContentFocusTransfer = false
         closingProfilesToContent = false
@@ -2505,9 +2503,7 @@ private fun ModernSidebarScaffold(
             modifier = Modifier
                 .fillMaxSize()
                 .then(contentBackdropModifier)
-                .focusRequester(contentFocusGroup)
-                .focusRestorer()
-                .focusGroup()
+                .focusRequester(pageFocusRequester)
                 .onPreviewKeyEvent { keyEvent ->
                     // Long-press Back on a root route directly opens the sidebar,
                     // bypassing the "scroll row to start" BackHandler in home content.

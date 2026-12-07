@@ -10,11 +10,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.assertIsFocused
-import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.input.key.Key
-import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.background
 import androidx.compose.material.icons.Icons
@@ -92,40 +90,21 @@ class SidebarGpuMaterialTest {
         assertEquals(15, attempts)
     }
 
-    @Test fun contentFocusGroupRestoresActualFocusedChildBeforeMenuRemoval() {
-        val content = FocusRequester()
-        val first = FocusRequester()
-        val third = FocusRequester()
+    @Test fun pageRequesterCanReturnFocusWithoutAContentFocusGroup() {
+        val page = FocusRequester()
         val menu = FocusRequester()
-        val menuVisible = mutableStateOf(true)
         compose.setContent {
             Column {
-                Row(Modifier.focusRequester(content).focusRestorer().focusGroup()) {
-                    Box(Modifier.size(40.dp).focusRequester(first).focusable().testTag("first"))
-                    Box(Modifier.size(40.dp).focusable().testTag("second"))
-                    Box(Modifier.size(40.dp).focusRequester(third).focusable().testTag("third"))
+                Box(Modifier.focusRequester(page)) {
+                    Box(Modifier.size(40.dp).focusable().testTag("pageItem"))
                 }
-                if (menuVisible.value) {
-                    Box(Modifier.size(40.dp).focusRequester(menu).focusable().testTag("menu"))
-                }
+                Box(Modifier.size(40.dp).focusRequester(menu).focusable().testTag("menu"))
             }
         }
-        for ((requester, tag) in listOf(first to "first", third to "third")) {
-            compose.runOnIdle {
-                menuVisible.value = true
-            }
-            compose.waitForIdle()
-            compose.runOnIdle { assertTrue(requester.requestFocus()) }
-            compose.onNodeWithTag(tag).assertIsFocused()
-            compose.runOnIdle { assertTrue(menu.requestFocus()) }
-            compose.onNodeWithTag("menu").assertIsFocused()
-            compose.onNodeWithTag(tag).assertIsNotFocused()
-            compose.runOnIdle {
-                assertTrue(content.restoreFocusedChild() || content.requestFocus())
-                menuVisible.value = false
-            }
-            compose.onNodeWithTag(tag).assertIsFocused()
-        }
+        compose.runOnIdle { assertTrue(menu.requestFocus()) }
+        compose.onNodeWithTag("menu").assertIsFocused()
+        compose.runOnIdle { assertTrue(page.requestFocus()) }
+        compose.onNodeWithTag("pageItem").assertIsFocused()
     }
 
     @Test fun compactLabelFitsEnglishBosnianArabicAndLongTranslations() {
