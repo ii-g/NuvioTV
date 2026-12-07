@@ -2180,8 +2180,6 @@ private fun ModernSidebarScaffold(
 
     var isSidebarExpanded by remember { mutableStateOf(false) }
     var showProfilePicker by remember { mutableStateOf(false) }
-    // Keep the switch-profile pill title until the grid hide animation completes.
-    var profilePillTitleActive by remember { mutableStateOf(false) }
     var profileGridAnimationActive by remember { mutableStateOf(false) }
     var openingProfiles by remember { mutableStateOf(false) }
     var returningFromProfiles by remember { mutableStateOf(false) }
@@ -2196,7 +2194,6 @@ private fun ModernSidebarScaffold(
     var focusedDrawerIndex by remember { mutableStateOf(-1) }
     var isFloatingPillHidden by remember { mutableStateOf(false) }
     var sidebarActivityTick by remember { mutableIntStateOf(0) }
-    val keepFloatingPillExpanded = false
     val profileOverlayOwnsFocus = showProfilePicker || openingProfiles || returningFromProfiles || closingProfilesToContent
     val profileBackOwned = profileOverlayOwnsFocus || profileGridAnimationActive
     val keepSidebarFocusDuringCollapse = isSidebarExpanded || sidebarCollapsePending || pendingContentFocusTransfer || openingProfiles
@@ -2226,7 +2223,6 @@ private fun ModernSidebarScaffold(
     LaunchedEffect(showSidebar) {
         if (!showSidebar) {
             showProfilePicker = false
-            profilePillTitleActive = false
             profileGridAnimationActive = false
             openingProfiles = false
             returningFromProfiles = false
@@ -2249,12 +2245,6 @@ private fun ModernSidebarScaffold(
     LaunchedEffect(currentRoute) {
         if (isSidebarExpanded && showSidebar) {
             sidebarCollapsePending = true
-        }
-    }
-
-    LaunchedEffect(keepFloatingPillExpanded, showSidebar) {
-        if (!showSidebar || keepFloatingPillExpanded) {
-            isFloatingPillHidden = false
         }
     }
 
@@ -2316,7 +2306,6 @@ private fun ModernSidebarScaffold(
             )
         )
         if (!showProfilePicker && profileGridAnimationActive) {
-            profilePillTitleActive = false
             profileGridAnimationActive = false
             diagnostics.mark("profile_grid_hidden")
         }
@@ -2351,7 +2340,8 @@ private fun ModernSidebarScaffold(
     // progress values. Compose preserves velocity when the target reverses.
     val density = LocalDensity.current
     val pickerAnimating = profileGridAnimationActive || showProfilePicker
-    val compactItem = if (profilePillTitleActive) profilePillItem else selectedDrawerItem
+    // Keep the switch-profile pill title until the grid hide animation completes.
+    val compactItem = if (profileGridAnimationActive) profilePillItem else selectedDrawerItem
     val maxCompactWidth = (configuration.screenWidthDp / glassUnit - 118f).coerceAtLeast(89f)
     val compactWidth = sidebarCompactWidth(compactItem.label, glassUnit, compactItem.route == profilePillItem.route).coerceAtMost(maxCompactWidth)
     val transition = updateTransition(targetState = target, label = "referenceGlassMorph")
@@ -2394,8 +2384,7 @@ private fun ModernSidebarScaffold(
         (surfaceVisible || pickerAnimating)
     val gpuMaterial = rememberSidebarGpuMaterial(
         active = gpuMaterialActive,
-        radiusPx = with(density) { (DEFAULT_SIDEBAR_BLUR_RADIUS * glassUnit).dp.toPx() },
-        useOpenGl = BuildConfig.SIDEBAR_OPEN_GL
+        radiusPx = with(density) { (DEFAULT_SIDEBAR_BLUR_RADIUS * glassUnit).dp.toPx() }
     )
 
     // Keep the content draw modifier instance stable through menu animation frames.
@@ -2538,15 +2527,13 @@ private fun ModernSidebarScaffold(
                 }
                 .onKeyEvent { keyEvent ->
                     if (showSidebar && !isSidebarExpanded && !profileOverlayOwnsFocus && !pendingContentFocusTransfer && keyEvent.type == KeyEventType.KeyDown) {
-                        if (!keepFloatingPillExpanded) {
-                            when (keyEvent.key) {
-                                Key.DirectionDown -> isFloatingPillHidden = true
-                                Key.DirectionUp -> {
-                                    isFloatingPillHidden = false
-                                    sidebarActivityTick++
-                                }
-                                else -> Unit
+                        when (keyEvent.key) {
+                            Key.DirectionDown -> isFloatingPillHidden = true
+                            Key.DirectionUp -> {
+                                isFloatingPillHidden = false
+                                sidebarActivityTick++
                             }
+                            else -> Unit
                         }
                         val openKey = if (isRtl) Key.DirectionRight else Key.DirectionLeft
                         if (keyEvent.key == openKey) {
@@ -2712,7 +2699,6 @@ private fun ModernSidebarScaffold(
                         showProfileSelector = showProfileSelector,
                         onSwitchProfile = {
                             openingProfiles = true
-                            profilePillTitleActive = true
                             profileGridAnimationActive = true
                             showProfilePicker = true
                             isSidebarExpanded = false
