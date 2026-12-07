@@ -2599,13 +2599,14 @@ private fun ModernSidebarScaffold(
             val navigationHeight = (136f + 66f * drawerItems.size +
                 10f * (drawerItems.size - 1).coerceAtLeast(0) + 19f).coerceAtMost(1010f)
             val expandedHeight = navigationHeight
-            val inset = ((59f - 24f * progress) * glassUnit).dp
+            val insetUnits = SIDEBAR_PILL_INSET - 24f * progress
+            val inset = (insetUnits * glassUnit).dp
             val indicatorWidth = sidebarCompactIndicatorWidth(compactWidth, circleProgress)
             val glassWidth = (sidebarReferenceWidth(progress, compactOpacity, indicatorWidth) * glassUnit).dp
             val glassHeight = ((SIDEBAR_COMPACT_HEIGHT + (expandedHeight - SIDEBAR_COMPACT_HEIGHT) * progress) * glassUnit).dp
             val glassShape = RoundedCornerShape(((SIDEBAR_COMPACT_HEIGHT / 2f + 22f * progress) * glassUnit).dp)
-            val listOffset = 35f - (59f - 24f * progress)
-            val pillOffset = 59f - (59f - 24f * progress)
+            val listOffset = 35f - insetUnits
+            val pillOffset = SIDEBAR_PILL_INSET - insetUnits
 
             // Material alpha is independent of the content alpha. Scale the material
             // around its own center; keep list and title in reference coordinates.
@@ -2752,6 +2753,21 @@ private fun ModernSidebarScaffold(
                 }
             }
         }
+        if (showSidebar && !profilePinVisible) {
+            val arrowSize = 34f
+            SidebarPillArrow(
+                label = stringResource(if (showProfilePicker) R.string.action_back else R.string.cd_expand_sidebar),
+                indicatorSize = (arrowSize * glassUnit).dp,
+                opacity = compactFade,
+                interactive = target == GlassMenuState.Pill && !profileSwitchBusy &&
+                    !openingProfiles && !pendingContentFocusTransfer,
+                modifier = Modifier.align(Alignment.TopStart).offset(
+                    x = ((SIDEBAR_PILL_INSET - arrowSize - 8f) * glassUnit).dp,
+                    y = ((SIDEBAR_PILL_INSET + (SIDEBAR_COMPACT_HEIGHT - arrowSize) / 2f) * glassUnit).dp
+                ),
+                onClick = { if (showProfilePicker) returnToMenu() else openSidebar() }
+            )
+        }
         }
         // Keep profile motion local to this overlay so the NavHost and menu stay stable.
         SidebarVisualScope {
@@ -2773,25 +2789,16 @@ private fun ModernSidebarScaffold(
                         translationY = (24 * glassUnit).dp.toPx() * (1f - gridProgress)
                         transformOrigin = TransformOrigin.Center
                     }
-                    .onPreviewKeyEvent { event ->
-                        if (event.type != KeyEventType.KeyDown || !showProfilePicker) return@onPreviewKeyEvent false
-                        val direction = when (event.key) {
-                            Key.DirectionLeft -> FocusDirection.Left
-                            Key.DirectionRight -> FocusDirection.Right
-                            Key.DirectionDown -> FocusDirection.Down
-                            Key.DirectionUp -> FocusDirection.Up
-                            else -> null
+                    .sidebarProfileNavigation(
+                        enabled = showProfilePicker && !profilePinVisible,
+                        busy = profileSwitchBusy,
+                        rtl = isRtl,
+                        moveFocus = focusManager::moveFocus,
+                        returnToMenu = { event ->
+                            closeKeyGuard.arm(event.nativeKeyEvent)
+                            returnToMenu()
                         }
-                        if (direction != null) {
-                            if (profileSwitchBusy) return@onPreviewKeyEvent true
-                            val moved = focusManager.moveFocus(direction)
-                            if (!moved && !profilePinVisible &&
-                                (event.key == Key.DirectionUp || event.key == (if (isRtl) Key.DirectionLeft else Key.DirectionRight))) {
-                                returnToMenu()
-                            }
-                            true
-                        } else false
-                    }
+                    )
             ) {
                 // Only the background sibling receives material effects.
                 Box(

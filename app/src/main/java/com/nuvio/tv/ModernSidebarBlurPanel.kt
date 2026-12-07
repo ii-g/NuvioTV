@@ -23,6 +23,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.StrokeCap
@@ -45,6 +47,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
@@ -56,6 +59,12 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -65,6 +74,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.util.lerp as lerpFloat
@@ -92,6 +102,7 @@ private val GlassIdleInk = Color.White.copy(alpha = 0.80f)
 private val GlassSelectedColor = Color.White.copy(alpha = 0.10f)
 
 internal const val SIDEBAR_COMPACT_HEIGHT = 60f
+internal const val SIDEBAR_PILL_INSET = 59f
 
 internal fun sidebarCompactIndicatorWidth(pillWidth: Float, circleProgress: Float): Float =
     lerpFloat(pillWidth, SIDEBAR_COMPACT_HEIGHT, circleProgress.coerceIn(0f, 1f))
@@ -341,6 +352,43 @@ internal fun SidebarCompactContent(
 }
 
 @Composable
+internal fun SidebarPillArrow(
+    label: String,
+    indicatorSize: Dp,
+    opacity: Float,
+    interactive: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    val progress = opacity.coerceIn(0f, 1f)
+    if (progress == 0f) return
+
+    val slideDirection = if (LocalLayoutDirection.current == LayoutDirection.Rtl) -1f else 1f
+    val shape = RoundedCornerShape(indicatorSize * .24f)
+    Box(
+        modifier = modifier
+            .size(indicatorSize)
+            .graphicsLayer {
+                alpha = progress
+                translationX = indicatorSize.toPx() * .2f * (1f - progress) * slideDirection
+            }
+            .clip(shape)
+            .background(NuvioTheme.colors.BackgroundElevated)
+            .border(NuvioTheme.spacing.hairline, NuvioTheme.colors.Border, shape)
+            .focusProperties { canFocus = false }
+            .clickable(enabled = interactive && progress > .95f, role = Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+            contentDescription = label,
+            tint = NuvioTheme.colors.TextPrimary,
+            modifier = Modifier.size(indicatorSize * .56f)
+        )
+    }
+}
+
+@Composable
 private fun SidebarClock(referenceScale: Float) {
     val locale = Locale.getDefault()
     val format = remember(locale) { SimpleDateFormat("HH:mm", locale) }
@@ -542,6 +590,28 @@ internal fun sidebarProfileGridWidth(count: Int): Float = 48f + 160f * minOf(cou
 internal fun sidebarProfileGridHeight(count: Int): Float {
     val rows = (count.coerceAtLeast(1) + 1) / 2
     return 24f + 160f * rows + 68f + 58f * (rows - 1)
+}
+
+internal fun Modifier.sidebarProfileNavigation(
+    enabled: Boolean,
+    busy: Boolean,
+    rtl: Boolean,
+    moveFocus: (FocusDirection) -> Boolean,
+    returnToMenu: (KeyEvent) -> Unit
+): Modifier = onPreviewKeyEvent { event ->
+    if (!enabled || event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+    val direction = when (event.key) {
+        Key.DirectionLeft -> FocusDirection.Left
+        Key.DirectionRight -> FocusDirection.Right
+        Key.DirectionDown -> FocusDirection.Down
+        Key.DirectionUp -> FocusDirection.Up
+        else -> return@onPreviewKeyEvent false
+    }
+    val towardMenu = if (rtl) FocusDirection.Right else FocusDirection.Left
+    if (!busy && !moveFocus(direction) && (direction == towardMenu || direction == FocusDirection.Up)) {
+        returnToMenu(event)
+    }
+    true
 }
 
 @Composable

@@ -13,6 +13,7 @@ import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.input.key.Key
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.background
@@ -33,6 +34,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
@@ -46,7 +48,9 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.SdkSuppress
@@ -306,6 +310,89 @@ class SidebarGpuMaterialTest {
         compose.runOnIdle { assertTrue(pickerFocus.requestFocus()) }
         compose.onNodeWithText("Active profile").assertIsFocused()
         compose.onNodeWithText("First profile").assertIsNotFocused()
+    }
+
+    @Test fun profileGridReturnsAtTheMenuEdgeForBothLayoutDirections() {
+        val layoutDirection = mutableStateOf(LayoutDirection.Ltr)
+        val pickerFocus = FocusRequester()
+        var returns = 0
+        compose.setContent {
+            NuvioTheme {
+                CompositionLocalProvider(LocalLayoutDirection provides layoutDirection.value) {
+                    val focusManager = LocalFocusManager.current
+                    Box(
+                        Modifier.size(300.dp).sidebarProfileNavigation(
+                            enabled = true,
+                            busy = false,
+                            rtl = layoutDirection.value == LayoutDirection.Rtl,
+                            moveFocus = focusManager::moveFocus,
+                            returnToMenu = { returns++ }
+                        )
+                    ) {
+                        SidebarProfilePicker(
+                            profiles = listOf(
+                                SidebarProfileChoice(1, "First profile", "#FF0000", null),
+                                SidebarProfileChoice(2, "Second profile", "#0000FF", null)
+                            ),
+                            activeId = 1,
+                            referenceScale = .5f,
+                            opacity = 1f,
+                            enabled = true,
+                            switching = false,
+                            focusRequester = pickerFocus,
+                            onChoose = {},
+                            onAddProfile = {}
+                        )
+                    }
+                }
+            }
+        }
+
+        val firstProfile = compose.onNodeWithText("First profile")
+        val secondProfile = compose.onNodeWithText("Second profile")
+        for (direction in listOf(LayoutDirection.Ltr, LayoutDirection.Rtl)) {
+            compose.runOnIdle {
+                layoutDirection.value = direction
+                returns = 0
+            }
+            compose.runOnIdle { assertTrue(pickerFocus.requestFocus()) }
+            val towardMenu = if (direction == LayoutDirection.Rtl) Key.DirectionRight else Key.DirectionLeft
+            val awayFromMenu = if (direction == LayoutDirection.Rtl) Key.DirectionLeft else Key.DirectionRight
+
+            firstProfile.assertIsFocused().performKeyInput { pressKey(awayFromMenu) }
+            secondProfile.assertIsFocused().performKeyInput { pressKey(awayFromMenu) }
+            secondProfile.assertIsFocused().performKeyInput { pressKey(towardMenu) }
+            firstProfile.assertIsFocused()
+            compose.runOnIdle { assertEquals(0, returns) }
+
+            firstProfile.performKeyInput { pressKey(towardMenu) }
+            compose.runOnIdle { assertEquals(1, returns) }
+        }
+    }
+
+    @Test fun arrowAppearsWithThePillAndInvokesItsAction() {
+        val opacity = mutableStateOf(0f)
+        var pressed = false
+        compose.setContent {
+            NuvioTheme {
+                SidebarPillArrow(
+                    label = "Sidebar",
+                    indicatorSize = 34.dp,
+                    opacity = opacity.value,
+                    interactive = true,
+                    onClick = { pressed = true }
+                )
+            }
+        }
+        val arrow = compose.onNodeWithContentDescription("Sidebar")
+        arrow.assertDoesNotExist()
+        compose.runOnIdle { opacity.value = 1f }
+        arrow.performSemanticsAction(SemanticsActions.OnClick)
+        compose.runOnIdle {
+            assertTrue(pressed)
+            opacity.value = 0f
+        }
+        arrow.assertDoesNotExist()
     }
 
     @Test fun pendingProfileSwitchShowsProgressAndPreventsDuplicateSelection() {
