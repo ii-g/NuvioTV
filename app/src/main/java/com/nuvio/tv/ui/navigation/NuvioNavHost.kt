@@ -69,6 +69,7 @@ import com.nuvio.tv.ui.screens.stream.StreamScreen
 import com.nuvio.tv.ui.screens.home.ContinueWatchingItem
 import com.nuvio.tv.ui.screens.account.AuthQrSignInScreen
 import com.nuvio.tv.ui.screens.cast.CastDetailScreen
+import com.nuvio.tv.ui.screens.profile.AddProfileScreen
 import com.nuvio.tv.ui.screens.profile.ProfileSelectionMode
 import com.nuvio.tv.ui.screens.profile.ProfileSelectionScreen
 import com.nuvio.tv.ui.screens.tmdb.TmdbEntityBrowseScreen
@@ -1388,6 +1389,14 @@ private fun PlaybackNavHost(
                 screenMode = ProfileSelectionMode.Management,
                 onBackPress = { navController.popBackStack() }
             )
+        }
+
+        composable(Screen.AddProfile.route) {
+            AddProfileScreen(onClose = {
+                if (navController.currentDestination?.route == Screen.AddProfile.route) {
+                    navController.popBackStack()
+                }
+            })
         }
 
         composable(Screen.Tracking.route) {

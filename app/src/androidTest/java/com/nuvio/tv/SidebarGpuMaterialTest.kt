@@ -16,6 +16,8 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.background
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Home
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -35,9 +37,11 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.performSemanticsAction
@@ -163,6 +167,58 @@ class SidebarGpuMaterialTest {
         assertEquals(384f, sidebarProfileGridWidth(4), .001f)
         assertEquals(470f, sidebarProfileGridHeight(4), .001f)
         assertEquals(688f, sidebarProfileGridHeight(6), .001f)
+    }
+
+    @Test fun compactIndicatorBecomesAVisibleCircleAndRestoresItsTitle() {
+        val circle = mutableStateOf(false)
+        val rtl = mutableStateOf(false)
+        var opened = false
+        compose.setContent {
+            MaterialTheme {
+                CompositionLocalProvider(LocalLayoutDirection provides
+                    if (rtl.value) LayoutDirection.Rtl else LayoutDirection.Ltr) {
+                    val progress = if (circle.value) 1f else 0f
+                    val width = sidebarCompactIndicatorWidth(180f, progress)
+                    Box {
+                        SidebarCompactContent(
+                            item = DrawerItem("home", "Home", icon = Icons.Default.Home),
+                            referenceScale = 1f,
+                            opacity = 1f,
+                            contentFade = 1f - progress,
+                            circleProgress = progress,
+                            scale = 1f,
+                            pivotX = if (rtl.value) 1f else 0f,
+                            pivotY = .5f,
+                            modifier = Modifier.width(width.dp).testTag("indicator"),
+                            interactive = true,
+                            onExpand = { opened = true }
+                        )
+                    }
+                }
+            }
+        }
+
+        val indicator = compose.onNodeWithTag("indicator")
+        val title = compose.onNodeWithText("Home")
+        title.assertExists()
+        for (rightToLeft in listOf(false, true)) {
+            compose.runOnIdle {
+                circle.value = true
+                rtl.value = rightToLeft
+            }
+            val bounds = indicator.getUnclippedBoundsInRoot()
+            assertEquals(SIDEBAR_COMPACT_HEIGHT, bounds.width.value, 1f)
+            assertEquals(bounds.height.value, bounds.width.value, 1f)
+            title.assertDoesNotExist()
+            compose.onNodeWithContentDescription("Home").performSemanticsAction(SemanticsActions.OnClick)
+            compose.runOnIdle {
+                assertTrue(opened)
+                opened = false
+                circle.value = false
+            }
+            title.assertExists()
+            assertEquals(180f, indicator.getUnclippedBoundsInRoot().width.value, 1f)
+        }
     }
 
     @Test fun pickerRetainsFocusDuringReturnWithoutInvokingProfileAction() {

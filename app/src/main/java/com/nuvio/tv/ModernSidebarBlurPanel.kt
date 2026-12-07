@@ -67,6 +67,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.util.lerp as lerpFloat
 import androidx.tv.material3.Card
 import androidx.tv.material3.CardDefaults
 import androidx.tv.material3.Icon
@@ -89,6 +90,11 @@ private val GlassFocusedColor = Color.White.copy(alpha = 0.90f)
 private val GlassFocusedInk = Color.Black
 private val GlassIdleInk = Color.White.copy(alpha = 0.80f)
 private val GlassSelectedColor = Color.White.copy(alpha = 0.10f)
+
+internal const val SIDEBAR_COMPACT_HEIGHT = 60f
+
+internal fun sidebarCompactIndicatorWidth(pillWidth: Float, circleProgress: Float): Float =
+    lerpFloat(pillWidth, SIDEBAR_COMPACT_HEIGHT, circleProgress.coerceIn(0f, 1f))
 
 internal data class SidebarProfileChoice(val id: Int, val name: String, val colorHex: String, val avatarUrl: String?)
 
@@ -284,12 +290,14 @@ internal fun SidebarCompactContent(
     pivotY: Float,
     modifier: Modifier = Modifier,
     interactive: Boolean,
+    circleProgress: Float = 0f,
     onTextLayout: (TextLayoutResult) -> Unit = {},
     onExpand: () -> Unit
 ) {
+    val endPadding = lerpFloat(24f, 5f, circleProgress.coerceIn(0f, 1f))
     Row(
         modifier = modifier
-            .height((60 * referenceScale).dp)
+            .height((SIDEBAR_COMPACT_HEIGHT * referenceScale).dp)
             .graphicsLayer {
                 alpha = opacity.coerceIn(0f, 1f)
                 scaleX = scale
@@ -298,12 +306,13 @@ internal fun SidebarCompactContent(
             }
             .focusProperties { canFocus = false }
             .clickable(enabled = interactive && opacity > 0.95f, onClick = onExpand)
-            .padding(start = (5 * referenceScale).dp, end = (24 * referenceScale).dp),
+            .semantics { if (contentFade <= 0f && opacity > 0.95f) contentDescription = item.label }
+            .padding(start = (5 * referenceScale).dp, end = (endPadding * referenceScale).dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
             modifier = Modifier.size((50 * referenceScale).dp)
-                .background(Color.White.copy(alpha = 0.20f * contentFade.coerceIn(0f, 1f)), CircleShape),
+                .background(Color.White.copy(alpha = 0.20f), CircleShape),
             contentAlignment = Alignment.Center
         ) {
             if (item.icon != null) {
@@ -314,18 +323,20 @@ internal fun SidebarCompactContent(
                     tint = Color.White, modifier = Modifier.size((34 * referenceScale).dp))
             }
         }
-        Spacer(Modifier.width((10 * referenceScale).dp))
-        Text(
-            text = item.label,
-            color = if (item.route == "profilePicker") Color.White.copy(alpha = .5f) else Color.White,
-            style = sidebarCompactTextStyle(referenceScale, item.route == "profilePicker"),
-            onTextLayout = onTextLayout,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f).graphicsLayer {
-                alpha = contentFade.coerceIn(0f, 1f)
-            }
-        )
+        if (contentFade > 0f) {
+            Spacer(Modifier.width((10 * referenceScale).dp))
+            Text(
+                text = item.label,
+                color = if (item.route == "profilePicker") Color.White.copy(alpha = .5f) else Color.White,
+                style = sidebarCompactTextStyle(referenceScale, item.route == "profilePicker"),
+                onTextLayout = onTextLayout,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f).graphicsLayer {
+                    alpha = contentFade.coerceIn(0f, 1f)
+                }
+            )
+        }
     }
 }
 

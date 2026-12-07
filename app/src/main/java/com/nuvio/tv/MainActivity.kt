@@ -1423,7 +1423,9 @@ open class MainActivity : ComponentActivity() {
                                         registerProfileBack = { sidebarProfileBackAction = it },
                                         onProfileChoose = onInlineProfileChoose,
                                         onCancelProfileCheck = { cancelInlineProfileCheck() },
-                                        onAddProfile = { navController.navigate(Screen.ManageProfiles.route) },
+                                        onAddProfile = {
+                                            navController.navigate(Screen.AddProfile.route) { launchSingleTop = true }
+                                        },
                                         diagnostics = sidebarPerf,
                                         onNavigate = { optimisticRoute = it },
                                         onExitApp = handleExitApp
@@ -2145,9 +2147,13 @@ private fun LegacySidebarButton(
 }
 }
 
-private enum class GlassMenuState { Expanded, Pill, Hidden, HiddenAfterExpanded }
+private enum class GlassMenuState {
+    Expanded, Pill, Circle, Hidden, HiddenAfterExpanded;
 
-// Reference uses one spring with mass=1 for all four morph channels.
+    val isCompact: Boolean get() = this == Pill || this == Circle
+}
+
+// Reference uses one spring with mass=1 for the morph channels.
 // Compose is a different integrator: retain the experimental 2x time
 // scale until measured against a device recording of the reference.
 internal fun sidebarReferenceSpring(damping: Float, stiffness: Float, visibilityThreshold: Float) =
@@ -2223,7 +2229,7 @@ private fun ModernSidebarScaffold(
     var pendingSidebarFocusRequest by remember { mutableStateOf(false) }
     var sidebarHasFocus by remember { mutableStateOf(false) }
     var focusedDrawerIndex by remember { mutableStateOf(-1) }
-    var isFloatingPillHidden by remember { mutableStateOf(false) }
+    var showFloatingPillAsCircle by remember { mutableStateOf(false) }
     var sidebarActivityTick by remember { mutableIntStateOf(0) }
     val profileOverlayOwnsFocus = showProfilePicker || openingProfiles || returningFromProfiles || closingProfilesToContent
     val profileBackOwned = profileOverlayOwnsFocus || profileGridAnimationActive
@@ -2263,7 +2269,7 @@ private fun ModernSidebarScaffold(
             sidebarCollapsePending = false
             pendingContentFocusTransfer = false
             pendingSidebarFocusRequest = false
-            isFloatingPillHidden = false
+            showFloatingPillAsCircle = false
         }
     }
 
@@ -2283,7 +2289,7 @@ private fun ModernSidebarScaffold(
     // Expand pill label briefly after navigating to a different root route
     LaunchedEffect(selectedDrawerRoute) {
         if (showSidebar && !isSidebarExpanded) {
-            isFloatingPillHidden = false
+            showFloatingPillAsCircle = false
             sidebarActivityTick++
         }
     }
@@ -2351,17 +2357,16 @@ private fun ModernSidebarScaffold(
     val target = when {
         showProfilePicker && showSidebar -> GlassMenuState.Pill
         isSidebarExpanded && showSidebar -> GlassMenuState.Expanded
-        showSidebar && canShowCompactPill && !isFloatingPillHidden -> GlassMenuState.Pill
+        showSidebar && canShowCompactPill -> if (showFloatingPillAsCircle) GlassMenuState.Circle else GlassMenuState.Pill
         lastVisibleMenuState == GlassMenuState.Expanded -> GlassMenuState.HiddenAfterExpanded
         else -> GlassMenuState.Hidden
     }
     LaunchedEffect(target) {
-        if (target == GlassMenuState.Expanded || target == GlassMenuState.Pill) {
+        if (target == GlassMenuState.Expanded || target.isCompact) {
             lastVisibleMenuState = target
         }
     }
-    // Four independent channels have the same physical spring; no products of
-    // progress values. Compose preserves velocity when the target reverses.
+    // Compose preserves the spring velocity when the target reverses.
     val density = LocalDensity.current
     val pickerAnimating = profileGridAnimationActive || showProfilePicker
     // Keep the switch-profile pill title until the grid hide animation completes.
@@ -2376,15 +2381,19 @@ private fun ModernSidebarScaffold(
     val pillOpacity by transition.animateFloat(
         transitionSpec = { sidebarReferenceSpring(25f, 185f, .005f) },
         label = "pillOpacity"
-    ) { if (it == GlassMenuState.Pill) 1f else 0f }
+    ) { if (it.isCompact) 1f else 0f }
     val backgroundOpacity by transition.animateFloat(
         transitionSpec = { sidebarReferenceSpring(25f, 185f, .005f) },
         label = "background"
-    ) { if (it == GlassMenuState.Pill || it == GlassMenuState.Expanded) 1f else 0f }
+    ) { if (it.isCompact || it == GlassMenuState.Expanded) 1f else 0f }
     val pillScaleProgress by transition.animateFloat(
         transitionSpec = { sidebarReferenceSpring(25f, 185f, .005f) },
         label = "pillScale"
     ) { if (it == GlassMenuState.Hidden) 0f else 1f }
+    val circleProgress by transition.animateFloat(
+        transitionSpec = { sidebarReferenceSpring(25f, 185f, .005f) },
+        label = "compactCircle"
+    ) { if (it == GlassMenuState.Circle) 1f else 0f }
     // The compact title has an additional independent ease-out envelope.
     // This is separate from the spring opacity of the entire compact content.
     val compactFade by animateFloatAsState(
@@ -2397,10 +2406,9 @@ private fun ModernSidebarScaffold(
     val surfaceAnimationVisible by remember {
         derivedStateOf { backgroundOpacity > 0.001f || sidebarExpandProgress > 0.001f || pillOpacity > 0.001f }
     }
-    // One material for both visible states and the entire transition. Do not
-    // switch to a different tint/renderer when the spring settles at Pill.
+    // Share the material across the visible states and their transitions.
     val surfaceVisible = showSidebar && (
-        target == GlassMenuState.Pill || target == GlassMenuState.Expanded ||
+        target.isCompact || target == GlassMenuState.Expanded ||
             surfaceAnimationVisible || pendingContentFocusTransfer
         )
     val translucentFallback = modernSidebarBlurEnabled && !supportsModernSidebarBlur
@@ -2420,6 +2428,7 @@ private fun ModernSidebarScaffold(
         isSidebarExpanded -> "expanded"
         transition.isRunning -> "transition"
         target == GlassMenuState.Pill -> "compact_idle"
+        target == GlassMenuState.Circle -> "compact_circle"
         else -> "hidden"
     }
     LaunchedEffect(diagnosticPhase, gpuMaterialActive) {
@@ -2529,22 +2538,21 @@ private fun ModernSidebarScaffold(
                         sidebarBlocksContentKeys &&
                         keyEvent.type == KeyEventType.KeyDown &&
                         isBlockedContentKey(keyEvent.key)
+                    ) return@onPreviewKeyEvent true
+
+                    if (showSidebar && canShowCompactPill && !isSidebarExpanded && !profileOverlayOwnsFocus &&
+                        !profilePinVisible && !pendingContentFocusTransfer && keyEvent.type == KeyEventType.KeyDown
                     ) {
-                        true
-                    } else {
-                        false
+                        when (keyEvent.key) {
+                            Key.DirectionDown -> showFloatingPillAsCircle = true
+                            Key.DirectionUp -> showFloatingPillAsCircle = false
+                            else -> Unit
+                        }
                     }
+                    false
                 }
                 .onKeyEvent { keyEvent ->
                     if (showSidebar && !isSidebarExpanded && !profileOverlayOwnsFocus && !pendingContentFocusTransfer && keyEvent.type == KeyEventType.KeyDown) {
-                        when (keyEvent.key) {
-                            Key.DirectionDown -> isFloatingPillHidden = true
-                            Key.DirectionUp -> {
-                                isFloatingPillHidden = false
-                                sidebarActivityTick++
-                            }
-                            else -> Unit
-                        }
                         val openKey = if (isRtl) Key.DirectionRight else Key.DirectionLeft
                         if (keyEvent.key == openKey) {
                             if (focusManager.moveFocus(if (isRtl) FocusDirection.Right else FocusDirection.Left)) {
@@ -2592,9 +2600,10 @@ private fun ModernSidebarScaffold(
                 10f * (drawerItems.size - 1).coerceAtLeast(0) + 19f).coerceAtMost(1010f)
             val expandedHeight = navigationHeight
             val inset = ((59f - 24f * progress) * glassUnit).dp
-            val glassWidth = (sidebarReferenceWidth(progress, compactOpacity, compactWidth) * glassUnit).dp
-            val glassHeight = ((60f + (expandedHeight - 60f) * progress) * glassUnit).dp
-            val glassShape = RoundedCornerShape(((30f + 22f * progress) * glassUnit).dp)
+            val indicatorWidth = sidebarCompactIndicatorWidth(compactWidth, circleProgress)
+            val glassWidth = (sidebarReferenceWidth(progress, compactOpacity, indicatorWidth) * glassUnit).dp
+            val glassHeight = ((SIDEBAR_COMPACT_HEIGHT + (expandedHeight - SIDEBAR_COMPACT_HEIGHT) * progress) * glassUnit).dp
+            val glassShape = RoundedCornerShape(((SIDEBAR_COMPACT_HEIGHT / 2f + 22f * progress) * glassUnit).dp)
             val listOffset = 35f - (59f - 24f * progress)
             val pillOffset = 59f - (59f - 24f * progress)
 
@@ -2725,13 +2734,14 @@ private fun ModernSidebarScaffold(
                             referenceScale = glassUnit,
                             opacity = compactOpacity,
                             contentFade = compactFade,
+                            circleProgress = circleProgress,
                             scale = visualScale,
                             pivotX = if (isRtl) 1f else 0f,
-                            pivotY = (glassHeight.value / (60f * glassUnit) * 0.5f).coerceAtLeast(0f),
+                            pivotY = (glassHeight.value / (SIDEBAR_COMPACT_HEIGHT * glassUnit) * 0.5f).coerceAtLeast(0f),
                             modifier = Modifier.align(Alignment.TopStart)
                                 .offset(x = (pillOffset * glassUnit).dp, y = (pillOffset * glassUnit).dp)
-                                .requiredWidth((compactWidth * glassUnit).dp),
-                            interactive = target == GlassMenuState.Pill && !transition.isRunning &&
+                                .requiredWidth((indicatorWidth * glassUnit).dp),
+                            interactive = target.isCompact && !transition.isRunning &&
                                 !pendingContentFocusTransfer && !profileOverlayOwnsFocus && !pickerAnimating,
                             onExpand = {
                                 showProfilePicker = false

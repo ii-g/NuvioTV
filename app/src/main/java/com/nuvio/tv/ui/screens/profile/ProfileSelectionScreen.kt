@@ -14,6 +14,7 @@ import com.nuvio.tv.ui.theme.createFocusRingStyle
 
 import android.graphics.Rect
 import android.view.KeyEvent as AndroidKeyEvent
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -223,7 +224,6 @@ fun ProfileSelectionScreen(
     val avatarCatalog by viewModel.avatarCatalog.collectAsState()
     val profileBackgroundCatalog by viewModel.profileBackgroundCatalog.collectAsState()
     val hasProfileBackgroundAccess by viewModel.hasProfileBackgroundAccess.collectAsState()
-    val isCreating by viewModel.isCreating.collectAsState()
     val isSaving by viewModel.isSaving.collectAsState()
     val isCopyingSettings by viewModel.isCopyingSettings.collectAsState()
     val profilePinEnabled by viewModel.profilePinEnabled.collectAsState()
@@ -315,13 +315,6 @@ fun ProfileSelectionScreen(
     LaunchedEffect(profileToEdit, hasProfileBackgroundAccess) {
         if (profileToEdit != null && hasProfileBackgroundAccess) {
             viewModel.preloadProfileBackgrounds()
-        }
-    }
-
-    // Close overlay when profile creation succeeds
-    LaunchedEffect(isCreating) {
-        if (!isCreating && showCreateProfile) {
-            // Check if a new profile was just added
         }
     }
 
@@ -557,40 +550,10 @@ fun ProfileSelectionScreen(
             enter = fadeIn(tween(200)),
             exit = fadeOut(tween(150))
         ) {
-            CreateProfileOverlay(
-                profiles = profiles,
-                avatarCatalog = avatarCatalog,
-                isCreating = isCreating,
-                onDismiss = { if (!isCreating) showCreateProfile = false },
-                onCreateProfile = { name, colorHex, avatarId, copyFromProfileId, copyProviderCredentials ->
-                    viewModel.createProfile(
-                        name = name,
-                        avatarColorHex = colorHex,
-                        avatarId = avatarId,
-                        copyFromProfileId = copyFromProfileId,
-                        copyProviderCredentials = copyProviderCredentials
-                    ) { result ->
-                        when (result) {
-                            is CreateProfileResult.Created -> {
-                                showCreateProfile = false
-                                val sourceName = profiles.firstOrNull { it.id == copyFromProfileId }?.name
-                                if (result.settingsCopyResult?.isSuccess == true && sourceName != null) {
-                                    profileActionMessage = context.getString(
-                                        R.string.profile_copy_settings_created_success,
-                                        sourceName
-                                    )
-                                } else if (result.settingsCopyResult?.isFailure == true) {
-                                    profileActionMessage = context.getString(
-                                        R.string.profile_copy_settings_created_error
-                                    )
-                                }
-                            }
-                            CreateProfileResult.Failed -> {
-                                profileActionMessage = context.getString(R.string.profile_create_error)
-                            }
-                        }
-                    }
-                }
+            ProfileCreationForm(
+                viewModel = viewModel,
+                onClose = { showCreateProfile = false },
+                onMessage = { profileActionMessage = it }
             )
         }
 
@@ -1426,6 +1389,60 @@ private fun AddProfileCard(
         Spacer(modifier = Modifier.height(ProfileSelectionSpacing.NameToMeta))
         Box(modifier = Modifier.height(ProfileSelectionSpacing.MetaSlotHeight))
     }
+}
+
+@Composable
+internal fun AddProfileScreen(
+    onClose: () -> Unit,
+    viewModel: ProfileSelectionViewModel = hiltViewModel()
+) {
+    val context = LocalContext.current
+    ProfileCreationForm(
+        viewModel = viewModel,
+        onClose = onClose,
+        onMessage = { Toast.makeText(context, it, Toast.LENGTH_SHORT).show() }
+    )
+}
+
+@Composable
+private fun ProfileCreationForm(
+    viewModel: ProfileSelectionViewModel,
+    onClose: () -> Unit,
+    onMessage: (String) -> Unit
+) {
+    val context = LocalContext.current
+    val profiles by viewModel.profiles.collectAsState()
+    val avatarCatalog by viewModel.avatarCatalog.collectAsState()
+    val isCreating by viewModel.isCreating.collectAsState()
+
+    CreateProfileOverlay(
+        profiles = profiles,
+        avatarCatalog = avatarCatalog,
+        isCreating = isCreating,
+        onDismiss = { if (!isCreating) onClose() },
+        onCreateProfile = { name, colorHex, avatarId, copyFromProfileId, copyProviderCredentials ->
+            viewModel.createProfile(
+                name = name,
+                avatarColorHex = colorHex,
+                avatarId = avatarId,
+                copyFromProfileId = copyFromProfileId,
+                copyProviderCredentials = copyProviderCredentials
+            ) { result ->
+                when (result) {
+                    is CreateProfileResult.Created -> {
+                        onClose()
+                        val sourceName = profiles.firstOrNull { it.id == copyFromProfileId }?.name
+                        if (result.settingsCopyResult?.isSuccess == true && sourceName != null) {
+                            onMessage(context.getString(R.string.profile_copy_settings_created_success, sourceName))
+                        } else if (result.settingsCopyResult?.isFailure == true) {
+                            onMessage(context.getString(R.string.profile_copy_settings_created_error))
+                        }
+                    }
+                    CreateProfileResult.Failed -> onMessage(context.getString(R.string.profile_create_error))
+                }
+            }
+        }
+    )
 }
 
 @Composable
