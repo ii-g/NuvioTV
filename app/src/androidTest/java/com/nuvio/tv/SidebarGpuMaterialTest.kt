@@ -38,6 +38,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -45,14 +46,17 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.SdkSuppress
 import androidx.test.platform.app.InstrumentationRegistry
+import com.nuvio.tv.data.remote.supabase.AvatarCatalogItem
 import com.nuvio.tv.sidebar.render.SidebarGpuMaterial
 import com.nuvio.tv.sidebar.render.rememberSidebarGpuMaterial
 import com.nuvio.tv.sidebar.render.sidebarGpuBackdrop
 import com.nuvio.tv.sidebar.render.sidebarGpuSource
+import com.nuvio.tv.ui.screens.profile.CreateProfileOverlay
 import com.nuvio.tv.ui.screens.settings.LayoutSettingsEvent
 import com.nuvio.tv.ui.screens.settings.LayoutSettingsUiState
 import com.nuvio.tv.ui.screens.settings.LayoutSidebarSection
@@ -221,6 +225,37 @@ class SidebarGpuMaterialTest {
             title.assertExists()
             val expandedBounds = indicator.getUnclippedBoundsInRoot()
             assertEquals(180f, (expandedBounds.right - expandedBounds.left).value, 1f)
+        }
+    }
+
+    @Test fun standaloneProfileFormSubmitsTheEnteredNameAndChosenAvatar() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val avatar = AvatarCatalogItem("one", "First avatar", "", "anime", 0)
+        var submittedName: String? = null
+        var submittedAvatar: String? = null
+        compose.setContent {
+            NuvioTheme {
+                CreateProfileOverlay(
+                    profiles = emptyList(),
+                    avatarCatalog = listOf(avatar),
+                    isCreating = false,
+                    onDismiss = {},
+                    onCreateProfile = { name, _, avatarId, _, _ ->
+                        submittedName = name
+                        submittedAvatar = avatarId
+                    }
+                )
+            }
+        }
+
+        compose.onNodeWithText(context.getString(R.string.profile_create_title)).assertExists()
+        compose.onNode(hasSetTextAction()).assertIsFocused().performTextReplacement("Guest")
+        compose.onNodeWithContentDescription(avatar.displayName).performSemanticsAction(SemanticsActions.OnClick)
+        compose.onNodeWithText(context.getString(R.string.profile_create_btn))
+            .performSemanticsAction(SemanticsActions.OnClick)
+        compose.runOnIdle {
+            assertEquals("Guest", submittedName)
+            assertEquals(avatar.id, submittedAvatar)
         }
     }
 
