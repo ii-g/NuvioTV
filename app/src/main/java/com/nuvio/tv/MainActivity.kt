@@ -23,7 +23,6 @@ import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.animateDp
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
@@ -2398,8 +2397,7 @@ private fun ModernSidebarScaffold(
     // This is separate from the spring opacity of the entire compact content.
     val compactFade by animateFloatAsState(
         targetValue = if (target == GlassMenuState.Pill) 1f else 0f,
-        animationSpec = tween(if (target == GlassMenuState.Pill) 140 else 90,
-            easing = LinearOutSlowInEasing),
+        animationSpec = sidebarCompactFadeSpec(target == GlassMenuState.Pill),
         label = "compactContentFade"
     )
     val sidebarBlocksContentKeys by remember { derivedStateOf { sidebarExpandProgress > 0.2f } }
@@ -2753,19 +2751,15 @@ private fun ModernSidebarScaffold(
                 }
             }
         }
-        if (showSidebar && !profilePinVisible) {
-            val arrowSize = 34f
-            SidebarPillArrow(
-                label = stringResource(if (showProfilePicker) R.string.action_back else R.string.cd_expand_sidebar),
+        if (showSidebar) {
+            val arrowSize = 36f
+            SidebarProfileReturnHint(
+                visible = showProfilePicker && !profilePinVisible,
                 indicatorSize = (arrowSize * glassUnit).dp,
-                opacity = compactFade,
-                interactive = target == GlassMenuState.Pill && !profileSwitchBusy &&
-                    !openingProfiles && !pendingContentFocusTransfer,
                 modifier = Modifier.align(Alignment.TopStart).offset(
                     x = ((SIDEBAR_PILL_INSET - arrowSize - 8f) * glassUnit).dp,
                     y = ((SIDEBAR_PILL_INSET + (SIDEBAR_COMPACT_HEIGHT - arrowSize) / 2f) * glassUnit).dp
-                ),
-                onClick = { if (showProfilePicker) returnToMenu() else openSidebar() }
+                )
             )
         }
         }

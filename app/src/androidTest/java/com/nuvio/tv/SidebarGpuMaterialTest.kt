@@ -39,6 +39,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -370,28 +371,22 @@ class SidebarGpuMaterialTest {
         }
     }
 
-    @Test fun arrowAppearsWithThePillAndInvokesItsAction() {
-        val opacity = mutableStateOf(0f)
-        var pressed = false
+    @Test fun profileReturnHintAppearsAndDisappearsWithThePicker() {
+        val pickerVisible = mutableStateOf(false)
         compose.setContent {
             NuvioTheme {
-                SidebarPillArrow(
-                    label = "Sidebar",
-                    indicatorSize = 34.dp,
-                    opacity = opacity.value,
-                    interactive = true,
-                    onClick = { pressed = true }
+                SidebarProfileReturnHint(
+                    visible = pickerVisible.value,
+                    indicatorSize = 36.dp,
+                    modifier = Modifier.testTag("profileReturnHint")
                 )
             }
         }
-        val arrow = compose.onNodeWithContentDescription("Sidebar")
+        val arrow = compose.onNodeWithTag("profileReturnHint")
         arrow.assertDoesNotExist()
-        compose.runOnIdle { opacity.value = 1f }
-        arrow.performSemanticsAction(SemanticsActions.OnClick)
-        compose.runOnIdle {
-            assertTrue(pressed)
-            opacity.value = 0f
-        }
+        compose.runOnIdle { pickerVisible.value = true }
+        arrow.assertExists().assertHasNoClickAction()
+        compose.runOnIdle { pickerVisible.value = false }
         arrow.assertDoesNotExist()
     }
 

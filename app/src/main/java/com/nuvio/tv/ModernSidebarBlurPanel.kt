@@ -1,6 +1,8 @@
 package com.nuvio.tv
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.animation.core.TweenSpec
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
@@ -24,7 +26,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.StrokeCap
@@ -104,6 +106,9 @@ private val GlassSelectedColor = Color.White.copy(alpha = 0.10f)
 
 internal const val SIDEBAR_COMPACT_HEIGHT = 60f
 internal const val SIDEBAR_PILL_INSET = 59f
+
+internal fun sidebarCompactFadeSpec(visible: Boolean): TweenSpec<Float> =
+    tween(if (visible) 140 else 90, easing = LinearOutSlowInEasing)
 
 internal fun sidebarCompactIndicatorWidth(pillWidth: Float, circleProgress: Float): Float =
     lerpFloat(pillWidth, SIDEBAR_COMPACT_HEIGHT, circleProgress.coerceIn(0f, 1f))
@@ -353,40 +358,30 @@ internal fun SidebarCompactContent(
 }
 
 @Composable
-internal fun SidebarPillArrow(
-    label: String,
+internal fun SidebarProfileReturnHint(
+    visible: Boolean,
     indicatorSize: Dp,
-    opacity: Float,
-    interactive: Boolean,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit
+    modifier: Modifier = Modifier
 ) {
-    val progress = opacity.coerceIn(0f, 1f)
+    val progress by animateFloatAsState(
+        targetValue = if (visible) 1f else 0f,
+        animationSpec = sidebarCompactFadeSpec(visible),
+        label = "profileReturnHint"
+    )
     if (progress == 0f) return
 
     val slideDirection = if (LocalLayoutDirection.current == LayoutDirection.Rtl) -1f else 1f
-    val shape = RoundedCornerShape(indicatorSize * .24f)
-    Box(
+    Icon(
+        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+        contentDescription = null,
+        tint = NuvioTheme.colors.TextPrimary,
         modifier = modifier
             .size(indicatorSize)
             .graphicsLayer {
                 alpha = progress
                 translationX = indicatorSize.toPx() * .2f * (1f - progress) * slideDirection
             }
-            .clip(shape)
-            .background(NuvioTheme.colors.BackgroundElevated)
-            .border(NuvioTheme.spacing.hairline, NuvioTheme.colors.Border, shape)
-            .focusProperties { canFocus = false }
-            .clickable(enabled = interactive && progress > .95f, role = Role.Button, onClick = onClick),
-        contentAlignment = Alignment.Center
-    ) {
-        Icon(
-            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-            contentDescription = label,
-            tint = NuvioTheme.colors.TextPrimary,
-            modifier = Modifier.size(indicatorSize * .56f)
-        )
-    }
+    )
 }
 
 @Composable
