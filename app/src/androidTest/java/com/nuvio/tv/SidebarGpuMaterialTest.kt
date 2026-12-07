@@ -34,13 +34,21 @@ import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.SdkSuppress
+import androidx.test.platform.app.InstrumentationRegistry
 import com.nuvio.tv.sidebar.render.SidebarGpuMaterial
 import com.nuvio.tv.sidebar.render.rememberSidebarGpuMaterial
 import com.nuvio.tv.sidebar.render.sidebarGpuBackdrop
 import com.nuvio.tv.sidebar.render.sidebarGpuSource
+import com.nuvio.tv.ui.screens.settings.LayoutSettingsEvent
+import com.nuvio.tv.ui.screens.settings.LayoutSettingsUiState
+import com.nuvio.tv.ui.screens.settings.LayoutSidebarSection
+import com.nuvio.tv.ui.theme.NuvioTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -259,27 +267,53 @@ class SidebarGpuMaterialTest {
     }
 
     @Test @SdkSuppress(maxSdkVersion = 30)
-    fun olderAndroidUsesTranslucentFallback() {
+    fun blurSwitchControlsTranslucentFallbackOnOlderAndroid() {
+        val initialSettings = LayoutSettingsUiState(modernSidebarEnabled = true)
+        val effectEnabled = mutableStateOf(initialSettings.modernSidebarBlurEnabled)
         compose.setContent {
-            val material = rememberSidebarGpuMaterial(true, 90f)
-            SideEffect { assertNull(material) }
-            Box(Modifier.size(100.dp).background(Color.White).testTag("fallbackSurface")) {
-                Box(
-                    Modifier.fillMaxSize().sidebarGlassSurface(
-                        shape = RoundedCornerShape(12.dp),
-                        referenceScale = .5f,
-                        gpuMaterial = material,
-                        shadowOpacity = 0f
-                    )
-                )
+            NuvioTheme {
+                val material = rememberSidebarGpuMaterial(effectEnabled.value, 90f)
+                SideEffect { assertNull(material) }
+                Column {
+                    LayoutSidebarSection(initialSettings.copy(modernSidebarBlurEnabled = effectEnabled.value)) { event ->
+                        if (event is LayoutSettingsEvent.SetModernSidebarBlurEnabled) {
+                            effectEnabled.value = event.enabled
+                        }
+                    }
+                    Box(Modifier.size(100.dp).background(Color.White).testTag("fallbackSurface")) {
+                        Box(
+                            Modifier.fillMaxSize().sidebarGlassSurface(
+                                shape = RoundedCornerShape(12.dp),
+                                referenceScale = .5f,
+                                gpuMaterial = material,
+                                translucentFallback = effectEnabled.value,
+                                shadowOpacity = 0f
+                            )
+                        )
+                    }
+                }
             }
         }
-        val pixels = compose.onNodeWithTag("fallbackSurface").captureToImage().toPixelMap()
-        val center = pixels[pixels.width / 2, pixels.height / 2]
-        val expected = Color(0xFF363638).copy(alpha = .90f).compositeOver(Color.White)
-        assertEquals(expected.red, center.red, .02f)
-        assertEquals(expected.green, center.green, .02f)
-        assertEquals(expected.blue, center.blue, .02f)
+        fun assertSurfaceColor(expected: Color) {
+            val pixels = compose.onNodeWithTag("fallbackSurface").captureToImage().toPixelMap()
+            val center = pixels[pixels.width / 2, pixels.height / 2]
+            assertEquals(expected.red, center.red, .015f)
+            assertEquals(expected.green, center.green, .015f)
+            assertEquals(expected.blue, center.blue, .015f)
+        }
+
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val toggle = compose.onNodeWithText(context.getString(R.string.layout_modern_sidebar_blur))
+        val tint = Color(0xFF363638)
+        val translucent = tint.copy(alpha = .95f).compositeOver(Color.White)
+        toggle.assertIsOn()
+        assertSurfaceColor(translucent)
+
+        toggle.performClick().assertIsOff()
+        assertSurfaceColor(tint)
+
+        toggle.performClick().assertIsOn()
+        assertSurfaceColor(translucent)
     }
 
     @Test @SdkSuppress(minSdkVersion = 31)

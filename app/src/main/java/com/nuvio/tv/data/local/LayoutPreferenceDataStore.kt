@@ -34,6 +34,7 @@ import com.nuvio.tv.domain.model.FocusedPosterTrailerPlaybackTarget
 import com.nuvio.tv.domain.model.DetailImdbRatingsVisibility
 import com.nuvio.tv.domain.model.HomeLayout
 import com.nuvio.tv.domain.model.HomeImdbRatingsVisibility
+import com.nuvio.tv.sidebar.render.supportsModernSidebarBlur
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -248,7 +249,7 @@ class LayoutPreferenceDataStore @Inject constructor(
     }
 
     val modernSidebarBlurEnabled: Flow<Boolean> = profileFlow { prefs ->
-        prefs[modernSidebarBlurEnabledKey] ?: false
+        prefs[modernSidebarBlurEnabledKey] ?: !supportsModernSidebarBlur
     }
 
     val modernLandscapePostersEnabled: Flow<Boolean> = profileFlow { prefs ->

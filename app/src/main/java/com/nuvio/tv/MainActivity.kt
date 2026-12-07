@@ -971,8 +971,7 @@ open class MainActivity : ComponentActivity() {
                     } else {
                     val sidebarCollapsed = mainUiPrefs.sidebarCollapsed
                     val modernSidebarEnabled = mainUiPrefs.modernSidebarEnabled
-                    val modernSidebarBlurEnabled =
-                        mainUiPrefs.modernSidebarBlurPref && supportsModernSidebarBlur
+                    val modernSidebarBlurEnabled = mainUiPrefs.modernSidebarBlurPref
                     val hideBuiltInHeadersForFloatingPill = modernSidebarEnabled && !sidebarCollapsed
 
                     val startDestination = when {
@@ -2390,7 +2389,8 @@ private fun ModernSidebarScaffold(
         target == GlassMenuState.Pill || target == GlassMenuState.Expanded ||
             surfaceAnimationVisible || pendingContentFocusTransfer
         )
-    val gpuMaterialActive = modernSidebarBlurEnabled && showSidebar && !profilePinVisible &&
+    val translucentFallback = modernSidebarBlurEnabled && !supportsModernSidebarBlur
+    val gpuMaterialActive = modernSidebarBlurEnabled && supportsModernSidebarBlur && showSidebar && !profilePinVisible &&
         (surfaceVisible || pickerAnimating)
     val gpuMaterial = rememberSidebarGpuMaterial(
         active = gpuMaterialActive,
@@ -2614,7 +2614,8 @@ private fun ModernSidebarScaffold(
                         referenceScale = glassUnit,
                         opacity = materialOpacity,
                         scale = visualScale,
-                        material = gpuMaterial
+                        material = gpuMaterial,
+                        translucentFallback = translucentFallback
                     )
                     Box(
                         modifier = Modifier.fillMaxSize().clip(glassShape)
@@ -2786,7 +2787,15 @@ private fun ModernSidebarScaffold(
                     }
             ) {
                 // Only the background sibling receives material effects.
-                Box(Modifier.fillMaxSize().sidebarGlassSurface(gridShape, glassUnit, gpuMaterial, shadowOpacity = .2f))
+                Box(
+                    Modifier.fillMaxSize().sidebarGlassSurface(
+                        shape = gridShape,
+                        referenceScale = glassUnit,
+                        gpuMaterial = gpuMaterial,
+                        translucentFallback = translucentFallback,
+                        shadowOpacity = .2f
+                    )
+                )
                 SidebarProfilePicker(
                     profiles = profileChoices,
                     activeId = activeProfileId,

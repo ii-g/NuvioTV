@@ -228,14 +228,15 @@ internal fun LayoutSidebarSection(
         onToggle = { onEvent(LayoutSettingsEvent.SetModernSidebarEnabled(!uiState.modernSidebarEnabled)) }
     )
     if (uiState.modernSidebarEnabled) {
-        if (supportsModernSidebarBlur) {
-            SettingsToggleRow(
-                title = stringResource(R.string.layout_modern_sidebar_blur),
-                subtitle = stringResource(R.string.layout_modern_sidebar_blur_sub),
-                checked = uiState.modernSidebarBlurEnabled,
-                onToggle = { onEvent(LayoutSettingsEvent.SetModernSidebarBlurEnabled(!uiState.modernSidebarBlurEnabled)) }
-            )
-        }
+        SettingsToggleRow(
+            title = stringResource(R.string.layout_modern_sidebar_blur),
+            subtitle = stringResource(
+                if (supportsModernSidebarBlur) R.string.layout_modern_sidebar_blur_sub
+                else R.string.layout_modern_sidebar_legacy_background_sub
+            ),
+            checked = uiState.modernSidebarBlurEnabled,
+            onToggle = { onEvent(LayoutSettingsEvent.SetModernSidebarBlurEnabled(!uiState.modernSidebarBlurEnabled)) }
+        )
         SettingsToggleRow(
             title = stringResource(R.string.layout_hide_floating_pill),
             subtitle = stringResource(R.string.layout_hide_floating_pill_sub),

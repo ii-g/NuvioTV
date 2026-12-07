@@ -72,7 +72,6 @@ import androidx.tv.material3.Icon
 import androidx.tv.material3.Text
 import com.nuvio.tv.sidebar.render.SidebarGpuMaterial
 import com.nuvio.tv.sidebar.render.sidebarGpuBackdrop
-import com.nuvio.tv.sidebar.render.supportsModernSidebarBlur
 import com.nuvio.tv.ui.theme.NuvioMotion
 import com.nuvio.tv.ui.components.BrandWordmark
 import com.nuvio.tv.ui.components.ProfileAvatarCircle
@@ -97,9 +96,10 @@ internal fun Modifier.sidebarGlassSurface(
     shape: RoundedCornerShape,
     referenceScale: Float,
     gpuMaterial: SidebarGpuMaterial?,
+    translucentFallback: Boolean,
     shadowOpacity: Float = 0.4f
 ): Modifier {
-    val tintOpacity = if (supportsModernSidebarBlur) 1f else 0.90f
+    val tintOpacity = if (translucentFallback) 0.95f else 1f
     val tint = Color(0xFF363638).copy(alpha = tintOpacity)
     val rim = Color.White.copy(alpha = 0.08f)
     return this
@@ -119,7 +119,8 @@ internal fun SidebarMorphSurface(
     referenceScale: Float,
     opacity: Float,
     scale: Float,
-    material: SidebarGpuMaterial?
+    material: SidebarGpuMaterial?,
+    translucentFallback: Boolean = false
 ) {
     Box(
         modifier = modifier
@@ -129,7 +130,7 @@ internal fun SidebarMorphSurface(
                 scaleY = scale
                 transformOrigin = TransformOrigin.Center
             }
-            .sidebarGlassSurface(shape, referenceScale, material)
+            .sidebarGlassSurface(shape, referenceScale, material, translucentFallback)
     )
 }
 
