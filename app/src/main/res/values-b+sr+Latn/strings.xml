@@ -949,7 +949,7 @@
     <string name="layout_collapse_sidebar">Skupi bočnu traku</string>
     <string name="layout_collapse_sidebar_sub">Sakrij bočnu traku po podrazumevanoj vrednosti; prikaži kada je u fokusu.</string>
     <string name="layout_hide_floating_pill">Sakrij plutajući indikator</string>
-    <string name="layout_hide_floating_pill_sub">Sakrij plutajući indikator navigacije na početnom ekranu.</string>
+    <string name="layout_hide_floating_pill_sub">Sakrij plutajući indikator navigacije.</string>
     <string name="layout_modern_sidebar">Moderna bočna traka</string>
     <string name="layout_modern_sidebar_sub">Omogući plutajuću navigaciju u bočnoj traci.</string>
     <string name="layout_modern_sidebar_blur">Zamućenje moderne bočne trake</string>

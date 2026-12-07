@@ -1285,7 +1285,7 @@ private fun PlaybackNavHost(
 
         rootComposable(Screen.Discover.route, withInset = discoverIsRoot) {
             DiscoverScreen(
-                showBuiltInHeader = !hideBuiltInHeaders,
+                showBuiltInHeader = !hideBuiltInHeaders || !discoverIsRoot,
                 onNavigateToDetail = { itemId, itemType, addonBaseUrl ->
                     val heroBackdrop = HeroBackdropState.consumeAndClear()
                     navController.navigate(
@@ -1442,7 +1442,6 @@ private fun PlaybackNavHost(
 
         composable(Screen.AddonManager.route) {
             AddonManagerScreen(
-                showBuiltInHeader = !hideBuiltInHeaders,
                 onBackPress = { navController.popBackStack() },
                 onNavigateToCatalogOrder = { navController.navigate(Screen.CatalogOrder.route) },
                 onNavigateToCollections = { navController.navigate(Screen.Collections.route) }

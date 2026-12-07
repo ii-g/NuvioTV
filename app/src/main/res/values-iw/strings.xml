@@ -1108,7 +1108,7 @@
     <string name="layout_collapse_sidebar">כיווץ סרגל צד</string>
     <string name="layout_collapse_sidebar_sub">הסתרת סרגל הצד כברירת מחדל; הצגתו בעת פוקוס.</string>
     <string name="layout_hide_floating_pill">הסתרת כפתור צף</string>
-    <string name="layout_hide_floating_pill_sub">הסתרת סמן הניווט הצף במסך הבית.</string>
+    <string name="layout_hide_floating_pill_sub">הסתרת סמן הניווט הצף.</string>
     <string name="layout_modern_sidebar">סרגל צד מודרני</string>
     <string name="layout_modern_sidebar_sub">אפשור ניווט בסרגל צד צף.</string>
     <string name="layout_modern_sidebar_blur">טשטוש סרגל צד מודרני</string>

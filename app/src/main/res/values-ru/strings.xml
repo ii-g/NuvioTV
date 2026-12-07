@@ -604,7 +604,7 @@
     <string name="layout_collapse_sidebar">Сворачивать боковую панель</string>
     <string name="layout_collapse_sidebar_sub">Скрывать боковую панель по умолчанию; показывать при фокусе.</string>
     <string name="layout_hide_floating_pill">Скрыть плавающий индикатор</string>
-    <string name="layout_hide_floating_pill_sub">Скрыть плавающий индикатор навигации на главном экране.</string>
+    <string name="layout_hide_floating_pill_sub">Скрыть плавающий индикатор навигации.</string>
     <string name="layout_modern_sidebar">Современная боковая панель</string>
     <string name="layout_modern_sidebar_sub">Включить плавающую боковую панель навигации.</string>
     <string name="layout_modern_sidebar_blur">Размытие современной боковой панели</string>

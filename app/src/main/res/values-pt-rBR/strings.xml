@@ -1034,7 +1034,7 @@
     <string name="layout_collapse_sidebar">Recolher barra lateral</string>
     <string name="layout_collapse_sidebar_sub">Esconda o menu; exiba-o apenas ao focar.</string>
     <string name="layout_hide_floating_pill">Ocultar indicador flutuante</string>
-    <string name="layout_hide_floating_pill_sub">Esconde o indicador de navegação flutuante na tela inicial.</string>
+    <string name="layout_hide_floating_pill_sub">Esconde o indicador de navegação flutuante.</string>
     <string name="layout_modern_sidebar">Barra lateral moderna</string>
     <string name="layout_modern_sidebar_sub">Ative a navegação lateral flutuante.</string>
     <string name="layout_modern_sidebar_blur">Desfoque no menu lateral</string>

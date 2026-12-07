@@ -3205,7 +3205,7 @@
     <string name="layout_section_card_depth_desc">Effetti di luce sul bordo e brillantezza delle schede.</string>
     <string name="layout_section_custom_poster_desc">Usa le immagini di un servizio esterno di locandine.</string>
     <string name="layout_hide_floating_pill">Nascondi l\'indicatore di navigazione</string>
-    <string name="layout_hide_floating_pill_sub">Nascondi l\'indicatore di navigazione fluttuante nella schermata Home.</string>
+    <string name="layout_hide_floating_pill_sub">Nascondi l\'indicatore di navigazione fluttuante.</string>
     <string name="layout_trailer_play_in_background">Riproduci in secondo piano</string>
     <string name="layout_trailer_play_in_background_sub">Riproduci il trailer al posto dello sfondo lasciando visibile la pagina.</string>
     <string name="layout_trailer_pause_on_scroll">Metti in pausa durante lo scorrimento</string>

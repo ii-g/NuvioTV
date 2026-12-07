@@ -951,7 +951,7 @@
     <string name="layout_collapse_sidebar">সাইডবার কলাপ্স করুন</string>
     <string name="layout_collapse_sidebar_sub">ডিফল্টরূপে সাইডবার লুকান; ফোকাস করার সময় দেখান।</string>
     <string name="layout_hide_floating_pill">ফ্লোটিং পিল লুকান</string>
-    <string name="layout_hide_floating_pill_sub">হোম স্ক্রিনে ফ্লোটিং নেভিগেশন ইন্ডিকেটর লুকান।</string>
+    <string name="layout_hide_floating_pill_sub">ফ্লোটিং নেভিগেশন ইন্ডিকেটর লুকান।</string>
     <string name="layout_modern_sidebar">মডার্ন সাইডবার</string>
     <string name="layout_modern_sidebar_sub">ফ্লোটিং সাইডবার নেভিগেশন চালু করুন।</string>
     <string name="layout_modern_sidebar_blur">মডার্ন সাইডবার ব্লার</string>

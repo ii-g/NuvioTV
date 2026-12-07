@@ -955,7 +955,7 @@
     <string name="layout_collapse_sidebar">摺疊側邊欄</string>
     <string name="layout_collapse_sidebar_sub">預設隱藏側邊欄；獲得焦點時顯示。</string>
     <string name="layout_hide_floating_pill">隱藏浮動膠囊</string>
-    <string name="layout_hide_floating_pill_sub">隱藏首頁畫面中的浮動導航指示器。</string>
+    <string name="layout_hide_floating_pill_sub">隱藏浮動導航指示器。</string>
     <string name="layout_modern_sidebar">現代側邊欄</string>
     <string name="layout_modern_sidebar_sub">啟用浮動式側邊欄導航。</string>
     <string name="layout_modern_sidebar_blur">現代側邊欄模糊</string>

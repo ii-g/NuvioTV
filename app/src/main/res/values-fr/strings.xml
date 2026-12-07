@@ -1107,7 +1107,7 @@
     <string name="layout_collapse_sidebar">Réduire la barre latérale</string>
     <string name="layout_collapse_sidebar_sub">Masquer la barre latérale par défaut&#160;; l’afficher lorsqu’elle est sélectionnée.</string>
     <string name="layout_hide_floating_pill">Masquer la pastille flottante</string>
-    <string name="layout_hide_floating_pill_sub">Masquer l’indicateur de navigation flottant sur l’écran d’accueil.</string>
+    <string name="layout_hide_floating_pill_sub">Masquer l’indicateur de navigation flottant.</string>
     <string name="layout_modern_sidebar">Barre latérale moderne</string>
     <string name="layout_modern_sidebar_sub">Activer la navigation par barre latérale flottante.</string>
     <string name="layout_modern_sidebar_blur">Flou de la barre latérale moderne</string>

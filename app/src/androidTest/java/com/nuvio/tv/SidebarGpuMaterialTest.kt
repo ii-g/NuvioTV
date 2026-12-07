@@ -5,6 +5,7 @@ import androidx.tv.material3.MaterialTheme
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.MonotonicFrameClock
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.ui.test.assertIsNotFocused
@@ -31,6 +32,8 @@ import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -50,7 +53,9 @@ import com.nuvio.tv.ui.screens.settings.LayoutSettingsEvent
 import com.nuvio.tv.ui.screens.settings.LayoutSettingsUiState
 import com.nuvio.tv.ui.screens.settings.LayoutSidebarSection
 import com.nuvio.tv.ui.theme.NuvioTheme
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -61,6 +66,18 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class SidebarGpuMaterialTest {
     @get:Rule val compose = createComposeRule()
+
+    @Test(timeout = 5_000L)
+    fun focusHandoffStopsWhenEveryTargetRejectsFocus() {
+        val frameClock = object : MonotonicFrameClock {
+            override suspend fun <R> withFrameNanos(onFrame: (Long) -> R): R = onFrame(0L)
+        }
+        var attempts = 0
+        runBlocking(frameClock) {
+            assertFalse(requestSidebarFocus { attempts++; false })
+        }
+        assertEquals(15, attempts)
+    }
 
     @Test fun contentFocusGroupRestoresActualFocusedChildBeforeMenuRemoval() {
         val content = FocusRequester()
@@ -195,6 +212,47 @@ class SidebarGpuMaterialTest {
         compose.runOnIdle { assertTrue(pickerFocus.requestFocus()) }
         compose.onNodeWithText("Active profile").assertIsFocused()
         compose.onNodeWithText("First profile").assertIsNotFocused()
+    }
+
+    @Test fun pendingProfileSwitchShowsProgressAndPreventsDuplicateSelection() {
+        val switchingProfileId = mutableStateOf<Int?>(2)
+        var selectedId: Int? = null
+        val pickerFocus = FocusRequester()
+        compose.setContent {
+            Box(Modifier.size(300.dp)) {
+                SidebarProfilePicker(
+                    profiles = listOf(
+                        SidebarProfileChoice(1, "Active profile", "#FF0000", null),
+                        SidebarProfileChoice(2, "Other profile", "#0000FF", null)
+                    ),
+                    activeId = 1,
+                    referenceScale = .5f,
+                    opacity = 1f,
+                    enabled = true,
+                    switching = switchingProfileId.value != null,
+                    switchingProfileId = switchingProfileId.value,
+                    focusRequester = pickerFocus,
+                    onChoose = { selectedId = it },
+                    onAddProfile = {}
+                )
+            }
+        }
+
+        val progress = compose.onNode(
+            SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo),
+            useUnmergedTree = true
+        )
+        val otherProfile = compose.onNodeWithText("Other profile")
+        progress.assertExists()
+        otherProfile.performSemanticsAction(SemanticsActions.OnClick)
+        compose.runOnIdle {
+            assertNull(selectedId)
+            switchingProfileId.value = null
+        }
+
+        progress.assertDoesNotExist()
+        otherProfile.performSemanticsAction(SemanticsActions.OnClick)
+        compose.runOnIdle { assertEquals(2, selectedId) }
     }
 
     @Test fun profileBackGestureIsConsumedBeforeDestinationNavigation() {

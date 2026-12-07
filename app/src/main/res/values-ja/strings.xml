@@ -1036,7 +1036,7 @@
     <string name="layout_collapse_sidebar">サイドバーを折りたたむ</string>
     <string name="layout_collapse_sidebar_sub">デフォルトでサイドバーを非表示にし、フォーカス時に表示</string>
     <string name="layout_hide_floating_pill">フローティングピルを非表示</string>
-    <string name="layout_hide_floating_pill_sub">ホーム画面のフローティングナビゲーションインジケーターを非表示にします。</string>
+    <string name="layout_hide_floating_pill_sub">フローティングナビゲーションインジケーターを非表示にします。</string>
     <string name="layout_modern_sidebar">モダンサイドバー</string>
     <string name="layout_modern_sidebar_sub">フローティングサイドバーナビゲーションを有効にする</string>
     <string name="layout_modern_sidebar_blur">モダンサイドバーのぼかし</string>

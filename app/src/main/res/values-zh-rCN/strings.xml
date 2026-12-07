@@ -955,7 +955,7 @@
     <string name="layout_collapse_sidebar">折叠侧边栏</string>
     <string name="layout_collapse_sidebar_sub">默认隐藏侧边栏；获得焦点时显示。</string>
     <string name="layout_hide_floating_pill">隐藏浮动胶囊</string>
-    <string name="layout_hide_floating_pill_sub">隐藏首页画面上的浮动导航指示器。</string>
+    <string name="layout_hide_floating_pill_sub">隐藏浮动导航指示器。</string>
     <string name="layout_modern_sidebar">现代侧边栏</string>
     <string name="layout_modern_sidebar_sub">启用浮动式侧边栏导航。</string>
     <string name="layout_modern_sidebar_blur">现代侧边栏模糊</string>

@@ -1013,7 +1013,7 @@
     <string name="layout_collapse_sidebar">Свиване на страничната лента</string>
     <string name="layout_collapse_sidebar_sub">Скриване на страничната лента по подразбиране; показване при фокус.</string>
     <string name="layout_hide_floating_pill">Скриване на плаващото хапче</string>
-    <string name="layout_hide_floating_pill_sub">Скриване на плаващия индикатор за навигация на началния екран.</string>
+    <string name="layout_hide_floating_pill_sub">Скриване на плаващия индикатор за навигация.</string>
     <string name="layout_modern_sidebar">Модерна странична лента</string>
     <string name="layout_modern_sidebar_sub">Активиране на плаваща навигация в страничната лента.</string>
     <string name="layout_modern_sidebar_blur">Модерно размазване на страничната лента</string>

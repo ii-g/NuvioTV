@@ -966,7 +966,7 @@
     <string name="layout_collapse_sidebar">طي الشريط الجانبي</string>
     <string name="layout_collapse_sidebar_sub">إخفاء الشريط الجانبي تلقائيًا؛ وإظهاره عند التركيز.</string>
     <string name="layout_hide_floating_pill">إخفاء مؤشر التنقل العائم</string>
-    <string name="layout_hide_floating_pill_sub">إخفاء مؤشر التنقل العائم على الشاشة الرئيسية.</string>
+    <string name="layout_hide_floating_pill_sub">إخفاء مؤشر التنقل العائم.</string>
     <string name="layout_modern_sidebar">شريط جانبي حديث</string>
     <string name="layout_modern_sidebar_sub">تفعيل التنقل عبر شريط جانبي عائم.</string>
     <string name="layout_modern_sidebar_blur">تمويه الشريط الجانبي الحديث</string>

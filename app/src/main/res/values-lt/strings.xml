@@ -1641,7 +1641,7 @@
     <string name="layout_section_card_depth_desc">Vaizdo kortelių kraštų šviesa ir blizgesys.</string>
     <string name="layout_section_custom_poster_desc">Naudoti vaizdus iš išorinės plakatų paslaugos.</string>
     <string name="layout_hide_floating_pill">Slėpti slankųjį indikatorių</string>
-    <string name="layout_hide_floating_pill_sub">Slėpti slankųjį navigacijos indikatorių pradiniame ekrane.</string>
+    <string name="layout_hide_floating_pill_sub">Slėpti slankųjį navigacijos indikatorių.</string>
     <string name="layout_fullscreen_hero_backdrop">Pagrindinis fonas per visą ekraną</string>
     <string name="layout_fullscreen_hero_backdrop_sub">Išplėsti pagrindinį foną per visą ekraną.</string>
     <string name="layout_classic_focus_gradient">Pasirinkto elemento gradientas</string>

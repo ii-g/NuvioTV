@@ -239,8 +239,10 @@ import java.util.Locale
 import javax.inject.Inject
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -294,8 +296,8 @@ data class SplashBackground(
 )
 val LocalSplashBackground = compositionLocalOf { SplashBackground() }
 
-private const val SIDEBAR_AUTO_COLLAPSE_DELAY_MS = 3_000L
 private const val SIDEBAR_FOCUS_RECOVERY_ATTEMPTS = 15
+private const val SIDEBAR_PROFILE_REQUEST_TIMEOUT_MS = 10_000L
 
 private const val MAX_SUPPORTED_FONT_SCALE = 1.15f
 
@@ -1311,8 +1313,16 @@ open class MainActivity : ComponentActivity() {
                             hasSelectedProfileThisSession = false
                         }
                         var inlineSwitchBusy by remember { mutableStateOf(false) }
+                        var inlineProfileSwitchId by remember { mutableStateOf<Int?>(null) }
+                        var inlineProfileSwitchJob by remember { mutableStateOf<Job?>(null) }
                         var inlinePinTarget by remember { mutableStateOf<UserProfile?>(null) }
                         var inlinePinError by remember { mutableStateOf<String?>(null) }
+                        fun cancelInlineProfileCheck() {
+                            if (!inlineSwitchBusy && inlineProfileSwitchId != null) inlineProfileSwitchJob?.cancel()
+                        }
+                        DisposableEffect(modernSidebarEnabled, currentRoute) {
+                            onDispose { cancelInlineProfileCheck() }
+                        }
                         val inlineProfiles = remember(profiles, avatarCatalog) {
                             profiles.map { profile ->
                                 SidebarProfileChoice(
@@ -1325,7 +1335,9 @@ open class MainActivity : ComponentActivity() {
                         val finishInlineSwitch: suspend (Int) -> Unit = { id ->
                             check(profileManager.profiles.value.any { it.id == id })
                             profileManager.setActiveProfile(id)
-                            withTimeout(10_000L) { profileManager.activeProfileId.first { it == id } }
+                            checkNotNull(withTimeoutOrNull(SIDEBAR_PROFILE_REQUEST_TIMEOUT_MS) {
+                                profileManager.activeProfileId.first { it == id }
+                            }) { "Timed out waiting for the active profile" }
                             startupSession++
                             profileSwitchedManually = true
                             splashTriggered = false
@@ -1339,38 +1351,47 @@ open class MainActivity : ComponentActivity() {
                             }
                         }
                         val onInlineProfileChoose: (Int) -> Unit = { id ->
-                            if (!inlineSwitchBusy && inlinePinTarget == null && id != activeProfileId) {
-                                inlineSwitchBusy = true
-                                lifecycleScope.launch {
+                            if (!inlineSwitchBusy && inlineProfileSwitchId == null && inlinePinTarget == null && id != activeProfileId) {
+                                inlineProfileSwitchId = id
+                                inlineProfileSwitchJob = lifecycleScope.launch(start = CoroutineStart.LAZY) {
                                     try {
                                         val requested = profileManager.profiles.value.firstOrNull { it.id == id }
                                             ?: error("Profile no longer exists")
                                         val account = authManager.authState.value
-                                        val lockStates = if (account is AuthState.FullAccount) {
+                                        val lockStates = checkNotNull(withTimeoutOrNull(SIDEBAR_PROFILE_REQUEST_TIMEOUT_MS) {
                                             // Refresh before selection; a failed check must never unlock a profile.
-                                            profileSyncService.pullProfileLockStates().getOrThrow().also {
-                                                sidebarProfileLocks.replaceAll(it)
-                                                profilePinStates = it
+                                            if (account is AuthState.FullAccount) {
+                                                profileSyncService.pullProfileLockStates().getOrThrow()
+                                            } else {
+                                                sidebarProfileLocks.pinEnabled.first()
                                             }
-                                        } else {
-                                            sidebarProfileLocks.pinEnabled.first()
+                                        }) { "Timed out checking profile locks" }
+                                        check(authManager.authState.value == account)
+                                        if (account is AuthState.FullAccount) {
+                                            sidebarProfileLocks.replaceAll(lockStates)
+                                            profilePinStates = lockStates
                                         }
+                                        ensureActive()
                                         check(authManager.authState.value == account)
                                         if (lockStates[id] == true) {
                                             inlinePinError = null
                                             inlinePinTarget = requested
                                         } else {
+                                            inlineSwitchBusy = true
                                             finishInlineSwitch(id)
                                         }
                                     } catch (cancel: CancellationException) {
                                         throw cancel
                                     } catch (error: Exception) {
                                         Log.w("MainActivity", "Inline profile switch failed", error)
-                                        Toast.makeText(context, context.getString(R.string.profile_pin_verify_error), Toast.LENGTH_SHORT).show()
+                                        Toast.makeText(context, R.string.account_error_generic_retry, Toast.LENGTH_SHORT).show()
                                     } finally {
+                                        inlineProfileSwitchId = null
+                                        inlineProfileSwitchJob = null
                                         inlineSwitchBusy = false
                                     }
                                 }
+                                inlineProfileSwitchJob?.start()
                             }
                         }
                         Box(modifier = Modifier.fillMaxSize()) {
@@ -1396,10 +1417,12 @@ open class MainActivity : ComponentActivity() {
                                         showProfileSelector = profiles.isNotEmpty(),
                                         profileChoices = inlineProfiles,
                                         activeProfileId = activeProfileId,
+                                        profileSwitchId = inlineProfileSwitchId,
                                         profileSwitchBusy = inlineSwitchBusy,
                                         profilePinVisible = inlinePinTarget != null,
                                         registerProfileBack = { sidebarProfileBackAction = it },
                                         onProfileChoose = onInlineProfileChoose,
+                                        onCancelProfileCheck = { cancelInlineProfileCheck() },
                                         onAddProfile = { navController.navigate(Screen.ManageProfiles.route) },
                                         diagnostics = sidebarPerf,
                                         onNavigate = { optimisticRoute = it },
@@ -1445,7 +1468,9 @@ open class MainActivity : ComponentActivity() {
                                             lifecycleScope.launch {
                                                 try {
                                                     val account = authManager.authState.value
-                                                    val result = profileSyncService.verifyProfilePin(target.id, pin).getOrThrow()
+                                                    val result = checkNotNull(withTimeoutOrNull(SIDEBAR_PROFILE_REQUEST_TIMEOUT_MS) {
+                                                        profileSyncService.verifyProfilePin(target.id, pin).getOrThrow()
+                                                    }) { "Timed out verifying the profile PIN" }
                                                     check(authManager.authState.value == account)
                                                     if (result.unlocked) {
                                                         finishInlineSwitch(target.id)
@@ -1707,6 +1732,16 @@ private fun SidebarFocusRecoveryEffect(
     }
 }
 
+internal suspend fun requestSidebarFocus(request: () -> Boolean): Boolean {
+    repeat(SIDEBAR_FOCUS_RECOVERY_ATTEMPTS) {
+        withFrameNanos { }
+        if (request()) return true
+    }
+    return false
+}
+
+private fun FocusRequester.tryRequestSidebarFocus(): Boolean = runCatching { requestFocus() }.getOrDefault(false)
+
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 private fun LegacySidebarScaffold(
@@ -1748,9 +1783,6 @@ private fun LegacySidebarScaffold(
     var pendingContentFocusTransfer by remember { mutableStateOf(false) }
     var pendingSidebarFocusRequest by remember { mutableStateOf(false) }
     var drawerHasFocus by remember { mutableStateOf(false) }
-    // Bumped on every key event the drawer sees so the auto-collapse timer
-    // resets while the user navigates between drawer items.
-    var legacyDrawerInteractionVersion by remember { mutableStateOf(0) }
 
 
     BackHandler(enabled = currentRoute in rootRoutes && drawerState.currentValue == DrawerValue.Closed) {
@@ -1811,9 +1843,6 @@ private fun LegacySidebarScaffold(
                         .selectableGroup()
                         .onFocusChanged { drawerHasFocus = it.hasFocus }
                         .onPreviewKeyEvent { keyEvent ->
-                            if (keyEvent.type == KeyEventType.KeyDown) {
-                                legacyDrawerInteractionVersion++
-                            }
                             val closeKey = if (isRtl) Key.DirectionLeft else Key.DirectionRight
                             if (keyEvent.key == closeKey && keyEvent.type == KeyEventType.KeyDown) {
                                 drawerState.setValue(DrawerValue.Closed)
@@ -2154,10 +2183,12 @@ private fun ModernSidebarScaffold(
     showProfileSelector: Boolean,
     profileChoices: List<SidebarProfileChoice>,
     activeProfileId: Int,
+    profileSwitchId: Int?,
     profileSwitchBusy: Boolean,
     profilePinVisible: Boolean,
     registerProfileBack: ((() -> Unit)?) -> Unit,
     onProfileChoose: (Int) -> Unit,
+    onCancelProfileCheck: () -> Unit,
     onAddProfile: () -> Unit,
     diagnostics: SidebarFrameDiagnostics,
     onNavigate: (String) -> Unit,
@@ -2204,6 +2235,7 @@ private fun ModernSidebarScaffold(
     }
     fun returnToMenu() {
         if (!showProfilePicker || profileSwitchBusy || profilePinVisible || returningFromProfiles || closingProfilesToContent) return
+        onCancelProfileCheck()
         openingProfiles = false
         returningFromProfiles = true
         diagnostics.mark("profile_return_start")
@@ -2261,11 +2293,7 @@ private fun ModernSidebarScaffold(
     }
 
     BackHandler(enabled = !profilePinVisible && currentRoute in rootRoutes && isSidebarExpanded && !sidebarCollapsePending && !profileBackOwned) {
-        if (longPressBackHeld.value || profileSwitchBusy) return@BackHandler
-        if (showProfilePicker) {
-            showProfilePicker = false
-            pendingSidebarFocusRequest = true
-        } else onExitApp()
+        if (!longPressBackHeld.value && !profileSwitchBusy) onExitApp()
     }
 
 
@@ -2310,17 +2338,13 @@ private fun ModernSidebarScaffold(
             diagnostics.mark("profile_grid_hidden")
         }
     }
-    LaunchedEffect(showProfilePicker, profilePinVisible, openingProfiles, pickerHasFocus) {
-        if (showProfilePicker && !profilePinVisible && !pickerHasFocus) {
-            repeat(3) {
-                withFrameNanos { }
-                if (runCatching { pickerFocusRequester.requestFocus() }.getOrDefault(false)) {
-                    openingProfiles = false
-                    return@LaunchedEffect
-                }
-            }
+    LaunchedEffect(showSidebar, showProfilePicker, profilePinVisible, pickerHasFocus) {
+        if (!showSidebar || !showProfilePicker || profilePinVisible) return@LaunchedEffect
+        if (pickerHasFocus || requestSidebarFocus { pickerFocusRequester.tryRequestSidebarFocus() }) {
+            openingProfiles = false
+        } else {
+            returnToMenu()
         }
-        if (pickerHasFocus) openingProfiles = false
     }
     val canShowCompactPill = !sidebarCollapsed && selectedDrawerRoute != Screen.Search.route
     var lastVisibleMenuState by remember { mutableStateOf(GlassMenuState.Pill) }
@@ -2410,51 +2434,37 @@ private fun ModernSidebarScaffold(
         if (!showSidebar || !pendingContentFocusTransfer || isSidebarExpanded || sidebarCollapsePending || closingAnimationRunning || transition.currentState != target) {
             return@LaunchedEffect
         }
-        withFrameNanos { }
         // The content group survives the overlay; Compose restores its previously
         // focused descendant. Do this while the old menu focus target still exists.
-        val restored = runCatching { contentFocusGroup.restoreFocusedChild() }.getOrDefault(false)
-        if (!restored) runCatching { contentFocusGroup.requestFocus() }
+        requestSidebarFocus {
+            runCatching { contentFocusGroup.restoreFocusedChild() }.getOrDefault(false) ||
+                contentFocusGroup.tryRequestSidebarFocus() || contentFocusRequester.tryRequestSidebarFocus()
+        }
         pendingContentFocusTransfer = false
         closingProfilesToContent = false
     }
 
-    LaunchedEffect(isSidebarExpanded, pendingSidebarFocusRequest, showSidebar, selectedDrawerRoute, returningFromProfiles) {
+    LaunchedEffect(isSidebarExpanded, pendingSidebarFocusRequest, showSidebar, selectedDrawerRoute, drawerItems, returningFromProfiles, hasSidebarProfileItem) {
         if (!showSidebar || !pendingSidebarFocusRequest || !isSidebarExpanded) {
             return@LaunchedEffect
         }
-        val targetRoute = selectedDrawerRoute ?: drawerItems.firstOrNull()?.route ?: run {
-            pendingSidebarFocusRequest = false
-            return@LaunchedEffect
-        }
-        val requester = if (returningFromProfiles && hasSidebarProfileItem) profileHeaderFocusRequester
-            else drawerItemFocusRequesters[targetRoute] ?: run {
-                pendingSidebarFocusRequest = false
-                return@LaunchedEffect
-            }
-        repeat(3) {
-            withFrameNanos { }
-            if (runCatching { requester.requestFocus() }.getOrDefault(false)) {
-                pendingSidebarFocusRequest = false
-                if (returningFromProfiles) diagnostics.mark("profile_return_focus")
-                returningFromProfiles = false
-                return@LaunchedEffect
-            }
-        }
-        // During handoff, retain ownership until the menu accepts focus.
-        if (returningFromProfiles) {
-            while (returningFromProfiles && isSidebarExpanded) {
-                withFrameNanos { }
-                val moved = runCatching { requester.requestFocus() }.getOrDefault(false) ||
-                    runCatching { drawerItemFocusRequesters[targetRoute]?.requestFocus() == true }.getOrDefault(false)
-                if (moved || sidebarHasFocus) {
-                    returningFromProfiles = false
-                    break
-                }
-                delay(50)
-            }
+        val returning = returningFromProfiles
+        val selectedRequester = selectedDrawerRoute?.let(drawerItemFocusRequesters::get)
+        val firstRequester = drawerItems.firstOrNull()?.let { drawerItemFocusRequesters[it.route] }
+        val focused = requestSidebarFocus {
+            (returning && hasSidebarProfileItem && profileHeaderFocusRequester.tryRequestSidebarFocus()) ||
+                selectedRequester?.tryRequestSidebarFocus() == true ||
+                (firstRequester !== selectedRequester && firstRequester?.tryRequestSidebarFocus() == true) ||
+                sidebarHasFocus
         }
         pendingSidebarFocusRequest = false
+        returningFromProfiles = false
+        if (!focused) {
+            pendingContentFocusTransfer = true
+            sidebarCollapsePending = true
+        } else if (returning) {
+            diagnostics.mark("profile_return_focus")
+        }
     }
 
     SidebarFocusRecoveryEffect(
@@ -2559,6 +2569,7 @@ private fun ModernSidebarScaffold(
                     navController = navController,
                     startDestination = startDestination,
                     hideBuiltInHeaders = hideBuiltInHeaders,
+                    discoverIsRoot = Screen.Discover.route in rootRoutes,
                     immediateRootRoutes = rootRoutes
                 )
             }
@@ -2790,7 +2801,8 @@ private fun ModernSidebarScaffold(
                     enabled = profileOverlayOwnsFocus && !profilePinVisible,
                     interactive = showProfilePicker && !openingProfiles && !profilePinVisible,
                     onGridFocusChanged = { pickerHasFocus = it },
-                    switching = profileSwitchBusy,
+                    switching = profileSwitchBusy || profileSwitchId != null,
+                    switchingProfileId = profileSwitchId,
                     focusRequester = pickerFocusRequester,
                     onChoose = { id ->
                         if (id == activeProfileId) {

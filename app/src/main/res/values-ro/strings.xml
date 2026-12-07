@@ -1095,7 +1095,7 @@
     <string name="layout_collapse_sidebar">Restrânge bara laterală</string>
     <string name="layout_collapse_sidebar_sub">Ascunde bara laterală implicit; o afișează când primește focus.</string>
     <string name="layout_hide_floating_pill">Ascunde bara plutitoare</string>
-    <string name="layout_hide_floating_pill_sub">Ascunde indicatorul plutitor de navigare de pe ecranul Acasă.</string>
+    <string name="layout_hide_floating_pill_sub">Ascunde indicatorul plutitor de navigare.</string>
     <string name="layout_modern_sidebar">Bară laterală modernă</string>
     <string name="layout_modern_sidebar_sub">Activează bara laterală plutitoare de navigare.</string>
     <string name="layout_modern_sidebar_blur">Estompare bară laterală modernă</string>

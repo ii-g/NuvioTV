@@ -1091,7 +1091,7 @@
     <string name="layout_collapse_sidebar">Zijbalk inklappen</string>
     <string name="layout_collapse_sidebar_sub">Verberg de zijbalk standaard; toon bij focus.</string>
     <string name="layout_hide_floating_pill">Zwevende pil verbergen</string>
-    <string name="layout_hide_floating_pill_sub">Verberg de zwevende navigatie-indicator op het startscherm.</string>
+    <string name="layout_hide_floating_pill_sub">Verberg de zwevende navigatie-indicator.</string>
     <string name="layout_modern_sidebar">Moderne zijbalk</string>
     <string name="layout_modern_sidebar_sub">Schakel zwevende zijbalknavigatie in.</string>
     <string name="layout_modern_sidebar_blur">Vervaging moderne zijbalk</string>

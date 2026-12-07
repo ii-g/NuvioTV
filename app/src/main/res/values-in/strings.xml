@@ -2762,7 +2762,7 @@
     <string name="layout_section_card_depth_desc">Cahaya tepi dan kilau pada kartu gambar.</string>
     <string name="layout_section_custom_poster_desc">Gunakan gambar dari layanan poster eksternal.</string>
     <string name="layout_hide_floating_pill">Sembunyikan Pil Melayang</string>
-    <string name="layout_hide_floating_pill_sub">Sembunyikan indikator navigasi melayang di layar utama.</string>
+    <string name="layout_hide_floating_pill_sub">Sembunyikan indikator navigasi melayang.</string>
     <string name="layout_overall_ratings">Rating Keseluruhan</string>
     <string name="layout_overall_ratings_sub_on">Rating standar dan TMDB ditampilkan.</string>
     <string name="layout_overall_ratings_sub_off">Rating standar dan TMDB disembunyikan. Pengaturan penyedia MDBList diprioritaskan di halaman detail.</string>

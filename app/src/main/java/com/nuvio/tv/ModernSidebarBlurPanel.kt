@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.foundation.Canvas
@@ -542,6 +543,7 @@ internal fun SidebarProfilePicker(
     interactive: Boolean = enabled,
     switching: Boolean,
     focusRequester: FocusRequester,
+    switchingProfileId: Int? = null,
     onGridFocusChanged: (Boolean) -> Unit = {},
     onChoose: (Int) -> Unit,
     onAddProfile: () -> Unit
@@ -564,7 +566,7 @@ internal fun SidebarProfilePicker(
                     key(profile?.id ?: -1) {
                         var focused by remember { mutableStateOf(false) }
                         val zoom by animateFloatAsState(
-                            targetValue = if (focused && !switching) 1.08f else 1f,
+                            targetValue = if (focused) 1.08f else 1f,
                             animationSpec = NuvioMotion.focusSpring(), label = "profileAvatarZoom"
                         )
                         val previous = if (column == 1) requesters[index - 1] else FocusRequester.Cancel
@@ -619,6 +621,18 @@ internal fun SidebarProfilePicker(
                                             Box(Modifier.align(Alignment.TopEnd).size((36 * referenceScale).dp)
                                                 .background(Color(0xFF30D158), CircleShape), contentAlignment = Alignment.Center) {
                                                 Text("✓", color = Color.White, fontSize = (16 * referenceScale).sp)
+                                            }
+                                        }
+                                        if (profile.id == switchingProfileId) {
+                                            Box(
+                                                Modifier.fillMaxSize().background(Color.Black.copy(alpha = .5f), CircleShape),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                CircularProgressIndicator(
+                                                    modifier = Modifier.size((48 * referenceScale).dp),
+                                                    color = Color.White,
+                                                    strokeWidth = (5 * referenceScale).dp
+                                                )
                                             }
                                         }
                                     }
