@@ -85,6 +85,7 @@ import androidx.tv.material3.Text
 import com.nuvio.tv.sidebar.render.SidebarGpuMaterial
 import com.nuvio.tv.sidebar.render.sidebarGpuBackdrop
 import com.nuvio.tv.ui.theme.NuvioMotion
+import com.nuvio.tv.ui.theme.NuvioTheme
 import com.nuvio.tv.ui.components.BrandWordmark
 import com.nuvio.tv.ui.components.ProfileAvatarCircle
 import com.nuvio.tv.ui.util.contentTextDirection
