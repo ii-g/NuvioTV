@@ -30,13 +30,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
-import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.SdkSuppress
@@ -309,10 +310,12 @@ class SidebarGpuMaterialTest {
         toggle.assertIsOn()
         assertSurfaceColor(translucent)
 
-        toggle.performClick().assertIsOff()
+        toggle.performSemanticsAction(SemanticsActions.OnClick)
+        toggle.assertIsOff()
         assertSurfaceColor(tint)
 
-        toggle.performClick().assertIsOn()
+        toggle.performSemanticsAction(SemanticsActions.OnClick)
+        toggle.assertIsOn()
         assertSurfaceColor(translucent)
     }
 
