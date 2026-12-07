@@ -207,8 +207,10 @@ class SidebarGpuMaterialTest {
                 rtl.value = rightToLeft
             }
             val bounds = indicator.getUnclippedBoundsInRoot()
-            assertEquals(SIDEBAR_COMPACT_HEIGHT, bounds.width.value, 1f)
-            assertEquals(bounds.height.value, bounds.width.value, 1f)
+            val width = (bounds.right - bounds.left).value
+            val height = (bounds.bottom - bounds.top).value
+            assertEquals(SIDEBAR_COMPACT_HEIGHT, width, 1f)
+            assertEquals(height, width, 1f)
             title.assertDoesNotExist()
             compose.onNodeWithContentDescription("Home").performSemanticsAction(SemanticsActions.OnClick)
             compose.runOnIdle {
@@ -217,7 +219,8 @@ class SidebarGpuMaterialTest {
                 circle.value = false
             }
             title.assertExists()
-            assertEquals(180f, indicator.getUnclippedBoundsInRoot().width.value, 1f)
+            val expandedBounds = indicator.getUnclippedBoundsInRoot()
+            assertEquals(180f, (expandedBounds.right - expandedBounds.left).value, 1f)
         }
     }
 
