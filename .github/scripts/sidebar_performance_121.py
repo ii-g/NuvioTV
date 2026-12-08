@@ -33,12 +33,22 @@ def key(button: str) -> None:
 
 
 def ui() -> ElementTree.Element:
-    adb("shell", "uiautomator", "dump", "/sdcard/sidebar-perf.xml")
-    source = adb("shell", "cat", "/sdcard/sidebar-perf.xml")
-    root = ElementTree.fromstring(source)
-    if node_with_label(root, "Continue without account") is None:
-        (RESULTS / "last-screen.xml").write_text(source, encoding="utf-8")
-    return root
+    dump = "/data/local/tmp/sidebar-perf.xml"
+    error = None
+    for _ in range(4):
+        adb("shell", "rm", "-f", dump)
+        description = adb("shell", "uiautomator", "dump", dump)
+        try:
+            source = adb("shell", "cat", dump)
+            root = ElementTree.fromstring(source)
+        except (RuntimeError, ElementTree.ParseError) as exc:
+            error = f"{description}: {exc}"
+            time.sleep(1)
+            continue
+        if node_with_label(root, "Continue without account") is None:
+            (RESULTS / "last-screen.xml").write_text(source, encoding="utf-8")
+        return root
+    raise RuntimeError(f"Could not read the TV accessibility tree: {error}")
 
 
 def node_with_label(root: ElementTree.Element, label: str):
@@ -264,6 +274,7 @@ def main() -> None:
         try:
             print(f"INSTALL {package} {adb('install', apk, timeout=120)}", flush=True)
             launch(package)
+            time.sleep(4)
             dismiss_onboarding()
         except (RuntimeError, subprocess.SubprocessError, ElementTree.ParseError) as error:
             failures.append(f"{package}: {error}")
