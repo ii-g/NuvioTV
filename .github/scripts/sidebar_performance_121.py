@@ -35,8 +35,10 @@ def key(button: str) -> None:
 def ui() -> ElementTree.Element:
     adb("shell", "uiautomator", "dump", "/sdcard/sidebar-perf.xml")
     source = adb("shell", "cat", "/sdcard/sidebar-perf.xml")
-    (RESULTS / "last-screen.xml").write_text(source, encoding="utf-8")
-    return ElementTree.fromstring(source)
+    root = ElementTree.fromstring(source)
+    if node_with_label(root, "Continue without account") is None:
+        (RESULTS / "last-screen.xml").write_text(source, encoding="utf-8")
+    return root
 
 
 def node_with_label(root: ElementTree.Element, label: str):
@@ -56,9 +58,38 @@ def wait_for_label(label: str, attempts: int = 5):
     raise RuntimeError(f"Missing UI element: {label}")
 
 
-def tap(node: ElementTree.Element) -> None:
-    left, top, right, bottom = map(int, re.findall(r"\d+", node.attrib["bounds"]))
-    adb("shell", "input", "tap", str((left + right) // 2), str((top + bottom) // 2))
+def bounds(node: ElementTree.Element) -> tuple[int, int, int, int]:
+    return tuple(map(int, re.findall(r"-?\d+", node.attrib["bounds"])))
+
+
+def descendants_of_focused(root: ElementTree.Element):
+    focused = next((node for node in root.iter("node") if node.get("focused") == "true"), None)
+    return focused, set(focused.iter()) if focused is not None else set()
+
+
+def click_label(label: str, offscreen_key: str = "KEYCODE_DPAD_DOWN") -> None:
+    for _ in range(14):
+        root = ui()
+        target = node_with_label(root, label)
+        focused, focused_nodes = descendants_of_focused(root)
+        if target is None or focused is None:
+            key(offscreen_key)
+            continue
+        if target in focused_nodes:
+            key("KEYCODE_DPAD_CENTER")
+            time.sleep(0.6)
+            return
+        left, top, right, bottom = bounds(target)
+        focus_left, focus_top, focus_right, focus_bottom = bounds(focused)
+        if right < focus_left:
+            key("KEYCODE_DPAD_LEFT")
+        elif left > focus_right:
+            key("KEYCODE_DPAD_RIGHT")
+        elif top + bottom < focus_top + focus_bottom:
+            key("KEYCODE_DPAD_UP")
+        else:
+            key("KEYCODE_DPAD_DOWN")
+    raise RuntimeError(f"Could not focus {label}")
 
 
 def screenshot(label: str) -> None:
@@ -82,7 +113,7 @@ def dismiss_onboarding() -> None:
         for label in ("Continue without account", "Continue"):
             action = node_with_label(root, label)
             if action is not None:
-                tap(action)
+                click_label(label, offscreen_key="KEYCODE_DPAD_RIGHT")
                 break
         else:
             if node_with_label(root, "Home") is not None:
@@ -99,32 +130,28 @@ def open_sidebar() -> None:
     wait_for_label("Settings")
 
 
-def set_toggle(label: str, enabled: bool) -> None:
+def toggle_state(label: str) -> bool:
     root, title = wait_for_label(label)
     parents = {child: node for node in root.iter() for child in node}
     while title.get("checkable") != "true" and title in parents:
         title = parents[title]
     if title.get("checkable") != "true":
         raise RuntimeError(f"Could not determine state of {label}")
-    if (title.get("checked") == "true") != enabled:
-        tap(title)
-        time.sleep(0.8)
-        root, title = wait_for_label(label)
-        parents = {child: node for node in root.iter() for child in node}
-        while title.get("checkable") != "true" and title in parents:
-            title = parents[title]
-        if title.get("checked") != str(enabled).lower():
+    return title.get("checked") == "true"
+
+
+def set_toggle(label: str, enabled: bool) -> None:
+    if toggle_state(label) != enabled:
+        click_label(label)
+        if toggle_state(label) != enabled:
             raise RuntimeError(f"Could not set {label} to {enabled}")
 
 
 def configure_sidebar(modern: bool, blur: bool = False) -> None:
     open_sidebar()
-    _, settings = wait_for_label("Settings")
-    tap(settings)
-    _, layout = wait_for_label("Layout")
-    tap(layout)
-    _, section = wait_for_label("Sidebar & Navigation")
-    tap(section)
+    click_label("Settings")
+    click_label("Layout")
+    click_label("Sidebar & Navigation")
     set_toggle("Modern Sidebar", modern)
     if modern:
         set_toggle("Modern Sidebar Blur", blur)
@@ -237,7 +264,7 @@ def main() -> None:
             dismiss_onboarding()
         except (RuntimeError, subprocess.SubprocessError, ElementTree.ParseError) as error:
             failures.append(f"{package}: {error}")
-            screenshot(f"{package}-setup-error")
+            print(f"SETUP FAILED {package}: {error}", flush=True)
             continue
         for variant, modern, blur in cases:
             try:
