@@ -159,12 +159,23 @@ def set_toggle(label: str, enabled: bool) -> None:
             raise RuntimeError(f"Could not set {label} to {enabled}")
 
 
-def configure_sidebar(modern: bool, blur: bool = False) -> None:
+def open_sidebar_settings() -> None:
     open_sidebar()
     click_label("Settings")
     click_label("Layout")
     click_label("Sidebar & Navigation")
-    set_toggle("Modern Sidebar", modern)
+
+
+def configure_sidebar(modern: bool, blur: bool = False) -> None:
+    open_sidebar_settings()
+    if toggle_state("Modern Sidebar") != modern:
+        click_label("Modern Sidebar")
+        # Switching the scaffold resets the selected Settings category.
+        launch(FORK)
+        time.sleep(6)
+        open_sidebar_settings()
+    if toggle_state("Modern Sidebar") != modern:
+        raise RuntimeError(f"Could not set Modern Sidebar to {modern}")
     if modern:
         set_toggle("Modern Sidebar Blur", blur)
 
@@ -265,12 +276,14 @@ def main() -> None:
     print(f"DEVICE {json.dumps(device)}", flush=True)
     rows = []
     failures = []
-    for package, apk, cases in (
-        (ORIGINAL, "original.apk", [("original", None, False)]),
-        (FORK, "menu-121.apk", [("fork-legacy", None, False),
-                              ("fork-modern-no-blur", True, False),
-                              ("fork-modern-blur", True, True)]),
-    ):
+    modern_cases = [("fork-modern-no-blur", True, False), ("fork-modern-blur", True, True)]
+    builds = [(FORK, "menu-121.apk", modern_cases)]
+    if os.environ.get("SIDEBAR_PERF_SCOPE") != "modern":
+        builds = [
+            (ORIGINAL, "original.apk", [("original", None, False)]),
+            (FORK, "menu-121.apk", [("fork-legacy", None, False), *modern_cases]),
+        ]
+    for package, apk, cases in builds:
         try:
             print(f"INSTALL {package} {adb('install', apk, timeout=120)}", flush=True)
             launch(package)

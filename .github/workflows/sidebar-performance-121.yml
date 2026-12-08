@@ -14,7 +14,9 @@ permissions:
 jobs:
   compare:
     runs-on: ubuntu-latest
-    timeout-minutes: 32
+    timeout-minutes: 24
+    env:
+      SIDEBAR_PERF_SCOPE: modern
     steps:
       - name: Download the benchmark script at this commit
         run: |
