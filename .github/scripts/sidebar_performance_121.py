@@ -183,8 +183,9 @@ def sample_cpu(package: str, label: str, navigate: bool) -> list[float]:
         columns = line.split()
         if not columns:
             continue
-        if columns[0] == "PID" and "%CPU" in columns:
-            cpu_column = columns.index("%CPU")
+        header = line.replace("[", " ").replace("]", " ").split()
+        if header and header[0] == "PID" and "%CPU" in header:
+            cpu_column = header.index("%CPU")
         elif cpu_column is not None and columns[0] == pid and len(columns) > cpu_column:
             samples.append(float(columns[cpu_column].rstrip("%")))
     if len(samples) != SAMPLES + 1 or adb("shell", "pidof", "-s", package) != pid:
