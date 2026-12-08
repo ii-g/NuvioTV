@@ -16,9 +16,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 32
     steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
+      - name: Download the benchmark script at this commit
+        run: |
+          curl --fail --location --retry 3 --output sidebar_performance_121.py \
+            "https://raw.githubusercontent.com/ii-g/NuvioTV/$GITHUB_SHA/.github/scripts/sidebar_performance_121.py"
 
       - name: Download and verify both APKs
         env:
@@ -47,7 +48,7 @@ jobs:
           profile: tv_1080p
           emulator-options: -no-window -noaudio -no-boot-anim -gpu swiftshader_indirect -cores 2 -memory 3072
           disable-animations: false
-          script: python3 -u .github/scripts/sidebar_performance_121.py
+          script: python3 -u sidebar_performance_121.py
 
       - name: Upload measurements and diagnostics
         if: always()
