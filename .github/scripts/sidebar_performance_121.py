@@ -110,7 +110,9 @@ def launch(package: str) -> int:
 def dismiss_onboarding() -> None:
     for _ in range(10):
         root = ui()
-        for label in ("Continue without account", "Continue"):
+        for label in ("Continue without account", "Advanced", "Continue", "Continue for now"):
+            if label == "Advanced" and node_with_label(root, "Choose your Nuvio experience") is None:
+                continue
             action = node_with_label(root, label)
             if action is not None:
                 click_label(label, offscreen_key="KEYCODE_DPAD_RIGHT")
@@ -255,7 +257,7 @@ def main() -> None:
     failures = []
     for package, apk, cases in (
         (ORIGINAL, "original.apk", [("original", None, False)]),
-        (FORK, "menu-121.apk", [("fork-legacy", False, False),
+        (FORK, "menu-121.apk", [("fork-legacy", None, False),
                               ("fork-modern-no-blur", True, False),
                               ("fork-modern-blur", True, True)]),
     ):
