@@ -1,0 +1,58 @@
+name: Compare sidebar performance (build 121)
+
+on:
+  push:
+    branches: [codex/sidebar-performance-121]
+    paths:
+      - .github/workflows/sidebar-performance-121.yml
+      - .github/scripts/sidebar_performance_121.py
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 32
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Download and verify both APKs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          curl --fail --location --retry 3 --output original.apk \
+            https://github.com/NuvioMedia/NuvioTV/releases/download/1.2.0-beta.5/app-full-armeabi-v7a-release.apk
+          gh api repos/ii-g/NuvioTV/actions/artifacts/16089393755/zip > menu-121.apk
+          sha256sum --check <<'CHECKSUMS'
+          1679d396be26a7dfbe636edfe67965a2b821556dc5351dfb319297284f43d475  original.apk
+          7fb50f1546e9888566cd400bbc1e8ecde707c364c9355403029b217679c2f034  menu-121.apk
+          CHECKSUMS
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Measure CPU and RAM on Android TV 14
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: android-tv
+          arch: x86
+          profile: tv_1080p
+          emulator-options: -no-window -noaudio -no-boot-anim -gpu swiftshader_indirect -cores 2 -memory 3072
+          disable-animations: false
+          script: python3 -u .github/scripts/sidebar_performance_121.py
+
+      - name: Upload measurements and diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: sidebar-performance-121
+          path: perf-results/
+          if-no-files-found: ignore
