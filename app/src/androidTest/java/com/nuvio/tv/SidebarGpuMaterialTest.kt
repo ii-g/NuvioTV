@@ -50,6 +50,8 @@ import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.style.ResolvedTextDirection
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.SdkSuppress
@@ -68,7 +70,6 @@ import com.nuvio.tv.ui.screens.settings.LayoutSettingsEvent
 import com.nuvio.tv.ui.screens.settings.LayoutSettingsUiState
 import com.nuvio.tv.ui.screens.settings.LayoutSidebarSection
 import com.nuvio.tv.ui.theme.NuvioTheme
-import com.nuvio.tv.ui.theme.SupporterThemeColors
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -119,11 +120,16 @@ class SidebarGpuMaterialTest {
         compose.onNodeWithText("Supporter").assertDoesNotExist()
         compose.onNodeWithText("Supporter+").assertDoesNotExist()
 
-        fun focusedFill(): Color {
+        fun focusedFill(): Pair<Color, Color> {
             val pixels = compose.onNodeWithContentDescription("Home", useUnmergedTree = true)
                 .captureToImage().toPixelMap()
-            return pixels[pixels.width / 2, pixels.height / 2]
+            val centerY = pixels.height / 2
+            return pixels[pixels.width / 3, centerY] to pixels[pixels.width / 2, centerY]
         }
+
+        val (whiteStart, whiteCenter) = focusedFill()
+        assertEquals(whiteStart, whiteCenter)
+        assertTrue(whiteCenter.red > 0.89f && whiteCenter.green > 0.89f && whiteCenter.blue > 0.89f)
 
         compose.runOnIdle {
             access.value = MemberAccess.preview(MemberTier.SUPPORTER)
@@ -131,14 +137,21 @@ class SidebarGpuMaterialTest {
             homeFocus.requestFocus()
         }
         compose.onNodeWithText("Supporter").assertExists()
-        assertEquals(SupporterThemeColors.Gold.focusBackground, focusedFill())
+        val (goldStart, goldCenter) = focusedFill()
+        assertTrue(goldStart.red > goldStart.blue && goldCenter.red > goldCenter.blue)
+        assertTrue(goldStart != goldCenter)
 
         compose.runOnIdle {
             access.value = MemberAccess.preview(MemberTier.SUPPORTER_PLUS)
             theme.value = AppTheme.ARCTIC_BLUE
         }
-        compose.onNodeWithText("Supporter+").assertExists()
-        assertEquals(SupporterThemeColors.ArcticBlue.focusBackground, focusedFill())
+        val badgeLayout = mutableListOf<TextLayoutResult>()
+        compose.onNodeWithText("Supporter+", useUnmergedTree = true)
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(badgeLayout) }
+        assertEquals(ResolvedTextDirection.Ltr, badgeLayout.single().getParagraphDirection(0))
+        val (blueStart, blueCenter) = focusedFill()
+        assertTrue(blueStart.blue > blueStart.red && blueCenter.blue > blueCenter.red)
+        assertTrue(blueStart != blueCenter)
 
         compose.runOnIdle { profileFocus.requestFocus() }
         compose.onNodeWithText("Supporter+").assertDoesNotExist()

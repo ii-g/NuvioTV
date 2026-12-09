@@ -60,6 +60,7 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
@@ -76,6 +77,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -91,6 +93,7 @@ import com.nuvio.tv.sidebar.render.SidebarGpuMaterial
 import com.nuvio.tv.sidebar.render.sidebarGpuBackdrop
 import com.nuvio.tv.ui.theme.NuvioMotion
 import com.nuvio.tv.ui.theme.NuvioTheme
+import com.nuvio.tv.ui.theme.accentBrush
 import com.nuvio.tv.ui.components.BrandWordmark
 import com.nuvio.tv.ui.components.ProfileAvatarCircle
 import com.nuvio.tv.ui.components.badgeStyle
@@ -446,22 +449,33 @@ private fun GlassNavigationItem(
     var hasRowFocus by remember { mutableStateOf(false) }
     val active = (highlighted || hasRowFocus) && focusEnabled
     val useAccent = active && NuvioTheme.currentTheme != AppTheme.WHITE
+    val palette = NuvioTheme.palette
     val rowBackground = when {
-        useAccent -> NuvioTheme.colors.FocusBackground
         active -> GlassFocusedColor
         selected -> GlassSelectedColor
         else -> Color.Transparent
     }
+    val accentInk = remember(palette.accentGradient) {
+        val darkest = palette.accentGradient.minOf { it.luminance() }
+        val lightest = palette.accentGradient.maxOf { it.luminance() }
+        val blackContrast = (darkest + 0.05f) / 0.05f
+        val whiteContrast = 1.05f / (lightest + 0.05f)
+        if (blackContrast >= whiteContrast) Color.Black else Color.White
+    }
     val rowInk = when {
-        useAccent -> NuvioTheme.colors.FocusContent
+        useAccent -> accentInk
         active -> GlassFocusedInk
         else -> GlassIdleInk
     }
-    val rowDisc = if (active && !useAccent) Color(0xFFD1D1D6) else Color.White.copy(alpha = 0.10f)
-    val accentBorder = if (useAccent) {
-        Modifier.border(NuvioTheme.focusRing.border((2.5f * referenceScale).dp), shape)
+    val rowDisc = when {
+        useAccent -> accentInk.copy(alpha = 0.12f)
+        active -> Color(0xFFD1D1D6)
+        else -> Color.White.copy(alpha = 0.10f)
+    }
+    val capsuleBackground = if (useAccent) {
+        Modifier.background(palette.accentBrush(), shape)
     } else {
-        Modifier
+        Modifier.background(rowBackground, shape)
     }
     // Use a stable 336-unit focus slot and paint the actual capsule ourselves.
     // The idle 320-unit row is inset by 8 on each side; content stays aligned.
@@ -497,8 +511,7 @@ private fun GlassNavigationItem(
                     this.selected = selected
                 }
                 .padding(horizontal = horizontalInset.dp)
-                .background(rowBackground, shape)
-                .then(accentBorder)
+                .then(capsuleBackground)
                 .padding(start = ((if (active) 8f else 0f) * referenceScale).dp,
                     end = ((if (active) 24f else 16f) * referenceScale).dp),
             verticalAlignment = Alignment.CenterVertically
@@ -655,7 +668,8 @@ private fun SidebarMemberBadge(tier: MemberTier, referenceScale: Float) {
             brush = brush,
             fontSize = (19 * referenceScale).sp,
             lineHeight = (23 * referenceScale).sp,
-            fontWeight = FontWeight.SemiBold
+            fontWeight = FontWeight.SemiBold,
+            textDirection = TextDirection.Ltr
         ),
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
