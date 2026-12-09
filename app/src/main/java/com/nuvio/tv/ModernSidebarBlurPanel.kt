@@ -52,6 +52,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.TransformOrigin
@@ -59,8 +60,8 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.lerp
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
@@ -93,7 +94,6 @@ import com.nuvio.tv.sidebar.render.SidebarGpuMaterial
 import com.nuvio.tv.sidebar.render.sidebarGpuBackdrop
 import com.nuvio.tv.ui.theme.NuvioMotion
 import com.nuvio.tv.ui.theme.NuvioTheme
-import com.nuvio.tv.ui.theme.accentBrush
 import com.nuvio.tv.ui.components.BrandWordmark
 import com.nuvio.tv.ui.components.ProfileAvatarCircle
 import com.nuvio.tv.ui.components.badgeStyle
@@ -449,31 +449,27 @@ private fun GlassNavigationItem(
     var hasRowFocus by remember { mutableStateOf(false) }
     val active = (highlighted || hasRowFocus) && focusEnabled
     val useAccent = active && NuvioTheme.currentTheme != AppTheme.WHITE
-    val palette = NuvioTheme.palette
     val rowBackground = when {
         active -> GlassFocusedColor
         selected -> GlassSelectedColor
         else -> Color.Transparent
     }
-    val accentInk = remember(palette.accentGradient) {
-        val darkest = palette.accentGradient.minOf { it.luminance() }
-        val lightest = palette.accentGradient.maxOf { it.luminance() }
-        val blackContrast = (darkest + 0.05f) / 0.05f
-        val whiteContrast = 1.05f / (lightest + 0.05f)
-        if (blackContrast >= whiteContrast) Color.Black else Color.White
-    }
-    val rowInk = when {
-        useAccent -> accentInk
-        active -> GlassFocusedInk
-        else -> GlassIdleInk
-    }
-    val rowDisc = when {
-        useAccent -> accentInk.copy(alpha = 0.12f)
-        active -> Color(0xFFD1D1D6)
-        else -> Color.White.copy(alpha = 0.10f)
-    }
+    val rowInk = if (active) GlassFocusedInk else GlassIdleInk
+    val rowDisc = if (active) Color(0xFFD1D1D6) else Color.White.copy(alpha = 0.10f)
     val capsuleBackground = if (useAccent) {
-        Modifier.background(palette.accentBrush(), shape)
+        val accent = NuvioTheme.palette.secondary
+        val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+        val brush = remember(accent, rtl) {
+            Brush.horizontalGradient(
+                0f to accent.copy(alpha = .42f).compositeOver(Color.White),
+                .14f to accent.copy(alpha = .26f).compositeOver(Color.White),
+                .33f to Color.White,
+                1f to Color.White,
+                startX = if (rtl) Float.POSITIVE_INFINITY else 0f,
+                endX = if (rtl) 0f else Float.POSITIVE_INFINITY
+            )
+        }
+        Modifier.background(brush, shape, alpha = GlassFocusedColor.alpha)
     } else {
         Modifier.background(rowBackground, shape)
     }
