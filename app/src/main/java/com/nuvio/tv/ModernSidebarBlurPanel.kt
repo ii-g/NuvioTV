@@ -52,7 +52,6 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.TransformOrigin
@@ -60,8 +59,8 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
@@ -94,6 +93,7 @@ import com.nuvio.tv.sidebar.render.SidebarGpuMaterial
 import com.nuvio.tv.sidebar.render.sidebarGpuBackdrop
 import com.nuvio.tv.ui.theme.NuvioMotion
 import com.nuvio.tv.ui.theme.NuvioTheme
+import com.nuvio.tv.ui.theme.accentBrush
 import com.nuvio.tv.ui.components.BrandWordmark
 import com.nuvio.tv.ui.components.ProfileAvatarCircle
 import com.nuvio.tv.ui.components.badgeStyle
@@ -455,23 +455,14 @@ private fun GlassNavigationItem(
         else -> Color.Transparent
     }
     val rowInk = if (active) GlassFocusedInk else GlassIdleInk
-    val rowDisc = if (active) Color(0xFFD1D1D6) else Color.White.copy(alpha = 0.10f)
-    val capsuleBackground = if (useAccent) {
-        val accent = NuvioTheme.palette.secondary
-        val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
-        val brush = remember(accent, rtl) {
-            Brush.horizontalGradient(
-                0f to accent.copy(alpha = .42f).compositeOver(Color.White),
-                .14f to accent.copy(alpha = .26f).compositeOver(Color.White),
-                .33f to Color.White,
-                1f to Color.White,
-                startX = if (rtl) Float.POSITIVE_INFINITY else 0f,
-                endX = if (rtl) 0f else Float.POSITIVE_INFINITY
-            )
-        }
-        Modifier.background(brush, shape, alpha = GlassFocusedColor.alpha)
+    val palette = NuvioTheme.palette
+    val iconInk = if (useAccent && palette.secondary.luminance() < .179f) Color.White else rowInk
+    val iconBackground = if (useAccent) {
+        val accentBrush = remember(palette) { palette.accentBrush() }
+        Modifier.background(accentBrush, CircleShape)
     } else {
-        Modifier.background(rowBackground, shape)
+        val discColor = if (active) Color(0xFFD1D1D6) else Color.White.copy(alpha = 0.10f)
+        Modifier.background(discColor, CircleShape)
     }
     // Use a stable 336-unit focus slot and paint the actual capsule ourselves.
     // The idle 320-unit row is inset by 8 on each side; content stays aligned.
@@ -507,7 +498,7 @@ private fun GlassNavigationItem(
                     this.selected = selected
                 }
                 .padding(horizontal = horizontalInset.dp)
-                .then(capsuleBackground)
+                .background(rowBackground, shape)
                 .padding(start = ((if (active) 8f else 0f) * referenceScale).dp,
                     end = ((if (active) 24f else 16f) * referenceScale).dp),
             verticalAlignment = Alignment.CenterVertically
@@ -516,12 +507,15 @@ private fun GlassNavigationItem(
                 modifier = Modifier.size((66 * referenceScale).dp),
                 contentAlignment = Alignment.Center
             ) {
-                Box(modifier = Modifier.size((44 * referenceScale).dp).background(rowDisc, CircleShape), contentAlignment = Alignment.Center) {
-                if (icon != null) {
-                    Icon(imageVector = icon, contentDescription = null, tint = rowInk, modifier = Modifier.size((26 * referenceScale).dp))
-                } else if (iconRes != null) {
-                    Icon(painter = rememberRawSvgPainter(iconRes), contentDescription = null, tint = rowInk, modifier = Modifier.size((26 * referenceScale).dp))
-                }
+                Box(
+                    modifier = Modifier.size((44 * referenceScale).dp).then(iconBackground),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (icon != null) {
+                        Icon(imageVector = icon, contentDescription = null, tint = iconInk, modifier = Modifier.size((26 * referenceScale).dp))
+                    } else if (iconRes != null) {
+                        Icon(painter = rememberRawSvgPainter(iconRes), contentDescription = null, tint = iconInk, modifier = Modifier.size((26 * referenceScale).dp))
+                    }
                 }
             }
             Spacer(Modifier.width((2 * referenceScale).dp))

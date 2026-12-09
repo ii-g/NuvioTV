@@ -121,21 +121,20 @@ class SidebarGpuMaterialTest {
         compose.onNodeWithText("Supporter").assertDoesNotExist()
         compose.onNodeWithText("Supporter+").assertDoesNotExist()
 
-        fun focusedFill(): Triple<Color, Color, Color> {
+        fun focusedIconDisc(): Color {
             val pixels = compose.onNodeWithContentDescription("Home", useUnmergedTree = true)
                 .captureToImage().toPixelMap()
-            val sampleY = pixels.height / 5
-            return Triple(
-                pixels[pixels.width * 22 / 100, sampleY],
-                pixels[pixels.width / 2, sampleY],
-                pixels[pixels.width * 78 / 100, sampleY]
-            )
+            // Sample above the icon glyph but inside its disc.
+            val sampleY = pixels.height * 24 / 100
+            val center = pixels[pixels.width / 2, sampleY]
+            assertEquals(center, pixels[pixels.width * 22 / 100, sampleY])
+            assertEquals(center, pixels[pixels.width * 78 / 100, sampleY])
+            assertTrue(center.red > .89f && center.green > .89f && center.blue > .89f)
+            val iconCenter = if (direction.value == LayoutDirection.Rtl) 87 else 13
+            return pixels[pixels.width * iconCenter / 100, sampleY]
         }
 
-        val (whiteLeft, whiteCenter, whiteRight) = focusedFill()
-        assertEquals(whiteCenter, whiteLeft)
-        assertEquals(whiteCenter, whiteRight)
-        assertTrue(whiteCenter.red > .89f && whiteCenter.green > .89f && whiteCenter.blue > .89f)
+        assertEquals(Color(0xFFD1D1D6), focusedIconDisc())
 
         compose.runOnIdle {
             access.value = MemberAccess.preview(MemberTier.SUPPORTER)
@@ -143,10 +142,8 @@ class SidebarGpuMaterialTest {
             homeFocus.requestFocus()
         }
         compose.onNodeWithText("Supporter").assertExists()
-        val (goldLeft, goldCenter, goldRight) = focusedFill()
-        assertEquals(goldCenter, goldLeft)
-        assertTrue(goldCenter.blue > .89f)
-        assertTrue(goldRight.red - goldRight.blue > .04f)
+        val goldDisc = focusedIconDisc()
+        assertTrue(goldDisc.red - goldDisc.blue > .15f)
 
         compose.runOnIdle {
             access.value = MemberAccess.preview(MemberTier.SUPPORTER_PLUS)
@@ -156,14 +153,12 @@ class SidebarGpuMaterialTest {
         compose.onNodeWithText("Supporter+", useUnmergedTree = true)
             .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(badgeLayout) }
         assertEquals(ResolvedTextDirection.Ltr, badgeLayout.single().getParagraphDirection(0))
-        val (blueLeft, blueCenter, blueRight) = focusedFill()
-        assertEquals(blueCenter, blueLeft)
-        assertTrue(blueRight.blue - blueRight.red > .04f)
+        val blueDisc = focusedIconDisc()
+        assertTrue(blueDisc.blue - blueDisc.red > .15f)
 
         compose.runOnIdle { direction.value = LayoutDirection.Ltr }
-        val (ltrLeft, ltrCenter, ltrRight) = focusedFill()
-        assertEquals(ltrCenter, ltrRight)
-        assertTrue(ltrLeft.blue - ltrLeft.red > .04f)
+        val ltrDisc = focusedIconDisc()
+        assertTrue(ltrDisc.blue - ltrDisc.red > .15f)
 
         compose.runOnIdle { profileFocus.requestFocus() }
         compose.onNodeWithText("Supporter+").assertDoesNotExist()
