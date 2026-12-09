@@ -67,6 +67,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -76,6 +77,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.util.lerp as lerpFloat
@@ -83,12 +85,17 @@ import androidx.tv.material3.Card
 import androidx.tv.material3.CardDefaults
 import androidx.tv.material3.Icon
 import androidx.tv.material3.Text
+import com.nuvio.tv.domain.model.AppTheme
+import com.nuvio.tv.domain.model.MemberTier
 import com.nuvio.tv.sidebar.render.SidebarGpuMaterial
 import com.nuvio.tv.sidebar.render.sidebarGpuBackdrop
 import com.nuvio.tv.ui.theme.NuvioMotion
 import com.nuvio.tv.ui.theme.NuvioTheme
 import com.nuvio.tv.ui.components.BrandWordmark
 import com.nuvio.tv.ui.components.ProfileAvatarCircle
+import com.nuvio.tv.ui.components.badgeStyle
+import com.nuvio.tv.ui.components.rememberMemberBadgeGradientBrush
+import com.nuvio.tv.ui.membership.Membership
 import com.nuvio.tv.ui.util.contentTextDirection
 import com.nuvio.tv.ui.util.rememberRawSvgPainter
 import java.text.SimpleDateFormat
@@ -213,7 +220,11 @@ internal fun ModernSidebarBlurPanel(
                 Row(modifier = Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
                     ProfileAvatarCircle(name = activeProfileName, colorHex = activeProfileColorHex, size = (50 * referenceScale).dp, avatarImageUrl = activeProfileAvatarImageUrl, imageCrossfade = false, modifier = Modifier.graphicsLayer { scaleX = avatarScale; scaleY = avatarScale })
                     Spacer(Modifier.width((12 * referenceScale).dp))
-                    Text(text = activeProfileName, color = GlassIdleInk, fontSize = (25 * referenceScale).sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = if (startPivot == 1f) TextAlign.Right else TextAlign.Left, modifier = Modifier.weight(1f))
+                    SidebarProfileLabel(
+                        name = activeProfileName,
+                        referenceScale = referenceScale,
+                        modifier = Modifier.weight(1f)
+                    )
                 }
             } else {
                 Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
@@ -434,13 +445,24 @@ private fun GlassNavigationItem(
     val shape = RoundedCornerShape(50)
     var hasRowFocus by remember { mutableStateOf(false) }
     val active = (highlighted || hasRowFocus) && focusEnabled
+    val useAccent = active && NuvioTheme.currentTheme != AppTheme.WHITE
     val rowBackground = when {
+        useAccent -> NuvioTheme.colors.FocusBackground
         active -> GlassFocusedColor
         selected -> GlassSelectedColor
         else -> Color.Transparent
     }
-    val rowInk = if (active) GlassFocusedInk else GlassIdleInk
-    val rowDisc = if (active) Color(0xFFD1D1D6) else Color.White.copy(alpha = 0.10f)
+    val rowInk = when {
+        useAccent -> NuvioTheme.colors.FocusContent
+        active -> GlassFocusedInk
+        else -> GlassIdleInk
+    }
+    val rowDisc = if (active && !useAccent) Color(0xFFD1D1D6) else Color.White.copy(alpha = 0.10f)
+    val accentBorder = if (useAccent) {
+        Modifier.border(NuvioTheme.focusRing.border((2.5f * referenceScale).dp), shape)
+    } else {
+        Modifier
+    }
     // Use a stable 336-unit focus slot and paint the actual capsule ourselves.
     // The idle 320-unit row is inset by 8 on each side; content stays aligned.
     val horizontalInset = (if (active) 0f else 8f) * referenceScale
@@ -476,6 +498,7 @@ private fun GlassNavigationItem(
                 }
                 .padding(horizontal = horizontalInset.dp)
                 .background(rowBackground, shape)
+                .then(accentBorder)
                 .padding(start = ((if (active) 8f else 0f) * referenceScale).dp,
                     end = ((if (active) 24f else 16f) * referenceScale).dp),
             verticalAlignment = Alignment.CenterVertically
@@ -519,7 +542,7 @@ private fun GlassProfileItem(
     onClick: () -> Unit
 ) {
     var focused by remember { mutableStateOf(false) }
-    val textAlignment = if (LocalLayoutDirection.current == LayoutDirection.Rtl) TextAlign.Right else TextAlign.Left
+    val focusBrush = NuvioTheme.focusRing.brush()
     val focusAmount by animateFloatAsState(
         targetValue = if (focused) 1f else 0f,
         animationSpec = tween(if (focused) 85 else 230),
@@ -565,30 +588,79 @@ private fun GlassProfileItem(
                 Canvas(Modifier.fillMaxSize()) {
                     val ringWidth = 4f * referenceScale.dp.toPx()
                     drawCircle(
-                        color = Color.White.copy(alpha = focusAmount.coerceIn(0f, 1f)),
+                        brush = focusBrush,
                         radius = size.minDimension / 2f - ringWidth / 2f,
+                        alpha = focusAmount.coerceIn(0f, 1f),
                         style = androidx.compose.ui.graphics.drawscope.Stroke(ringWidth)
                     )
                 }
             }
             Spacer(Modifier.width((8 * referenceScale).dp))
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.Center) {
-                Text(
-                    text = profileName, color = GlassIdleInk,
-                    fontSize = (25 * referenceScale).sp, fontWeight = FontWeight.Medium,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    textAlign = textAlignment, modifier = Modifier.fillMaxWidth()
-                )
-                if (focused) Text(
-                    text = stringResource(R.string.sidebar_switch_profile),
-                    color = Color.White.copy(alpha = 0.65f),
-                    fontSize = (21 * referenceScale).sp, fontWeight = FontWeight.Medium, maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    textAlign = textAlignment, modifier = Modifier.fillMaxWidth()
-                )
+            SidebarProfileLabel(
+                name = profileName,
+                referenceScale = referenceScale,
+                modifier = Modifier.weight(1f),
+                focused = focused
+            )
+        }
+    }
+}
+
+@Composable
+private fun SidebarProfileLabel(
+    name: String,
+    referenceScale: Float,
+    modifier: Modifier = Modifier,
+    focused: Boolean = false
+) {
+    val textAlignment = if (LocalLayoutDirection.current == LayoutDirection.Rtl) TextAlign.Right else TextAlign.Left
+    Column(modifier, verticalArrangement = Arrangement.Center) {
+        Text(
+            text = name,
+            color = GlassIdleInk,
+            fontSize = (25 * referenceScale).sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = textAlignment,
+            modifier = Modifier.fillMaxWidth()
+        )
+        if (focused) {
+            Text(
+                text = stringResource(R.string.sidebar_switch_profile),
+                color = Color.White.copy(alpha = 0.65f),
+                fontSize = (21 * referenceScale).sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = textAlignment,
+                modifier = Modifier.fillMaxWidth()
+            )
+        } else {
+            Membership.tier?.let { tier ->
+                SidebarMemberBadge(tier, referenceScale)
             }
         }
     }
+}
+
+@Composable
+private fun SidebarMemberBadge(tier: MemberTier, referenceScale: Float) {
+    val badge = remember(tier) { tier.badgeStyle() }
+    var size by remember(tier) { mutableStateOf(IntSize.Zero) }
+    val brush = rememberMemberBadgeGradientBrush(badge, size)
+    Text(
+        text = badge.label,
+        style = TextStyle(
+            brush = brush,
+            fontSize = (19 * referenceScale).sp,
+            lineHeight = (23 * referenceScale).sp,
+            fontWeight = FontWeight.SemiBold
+        ),
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier.onSizeChanged { size = it }
+    )
 }
 
 /** A second content state of the same glass surface; no new account system. */

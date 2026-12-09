@@ -55,15 +55,20 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.SdkSuppress
 import androidx.test.platform.app.InstrumentationRegistry
 import com.nuvio.tv.data.remote.supabase.AvatarCatalogItem
+import com.nuvio.tv.domain.model.AppTheme
+import com.nuvio.tv.domain.model.MemberAccess
+import com.nuvio.tv.domain.model.MemberTier
 import com.nuvio.tv.sidebar.render.SidebarGpuMaterial
 import com.nuvio.tv.sidebar.render.rememberSidebarGpuMaterial
 import com.nuvio.tv.sidebar.render.sidebarGpuBackdrop
 import com.nuvio.tv.sidebar.render.sidebarGpuSource
+import com.nuvio.tv.ui.membership.LocalMemberAccess
 import com.nuvio.tv.ui.screens.profile.CreateProfileOverlay
 import com.nuvio.tv.ui.screens.settings.LayoutSettingsEvent
 import com.nuvio.tv.ui.screens.settings.LayoutSettingsUiState
 import com.nuvio.tv.ui.screens.settings.LayoutSidebarSection
 import com.nuvio.tv.ui.theme.NuvioTheme
+import com.nuvio.tv.ui.theme.SupporterThemeColors
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -77,6 +82,69 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class SidebarGpuMaterialTest {
     @get:Rule val compose = createComposeRule()
+
+    @Test
+    fun expandedSidebarUsesMembershipBadgeAndSelectedThemeIndependently() {
+        val access = mutableStateOf(MemberAccess.None)
+        val theme = mutableStateOf(AppTheme.WHITE)
+        val homeFocus = FocusRequester()
+        val profileFocus = FocusRequester()
+        compose.setContent {
+            NuvioTheme(appTheme = theme.value) {
+                CompositionLocalProvider(
+                    LocalMemberAccess provides access.value,
+                    LocalLayoutDirection provides LayoutDirection.Rtl
+                ) {
+                    ModernSidebarBlurPanel(
+                        drawerItems = listOf(DrawerItem("home", "Home", icon = Icons.Default.Home)),
+                        selectedDrawerRoute = "home",
+                        keepSidebarFocusDuringCollapse = true,
+                        sidebarExpandProgress = 1f,
+                        listScale = 1f,
+                        listOffset = 0f,
+                        referenceScale = 0.55f,
+                        drawerItemFocusRequesters = mapOf("home" to homeFocus),
+                        profileHeaderFocusRequester = profileFocus,
+                        onDrawerItemFocused = {},
+                        onDrawerItemClick = {},
+                        activeProfileName = "Profile",
+                        activeProfileColorHex = "#345789",
+                        activeProfileAvatarImageUrl = null,
+                        showProfileSelector = true,
+                        onSwitchProfile = {}
+                    )
+                }
+            }
+        }
+        compose.onNodeWithText("Supporter").assertDoesNotExist()
+        compose.onNodeWithText("Supporter+").assertDoesNotExist()
+
+        fun focusedFill(): Color {
+            val pixels = compose.onNodeWithContentDescription("Home", useUnmergedTree = true)
+                .captureToImage().toPixelMap()
+            return pixels[pixels.width / 2, pixels.height / 2]
+        }
+
+        compose.runOnIdle {
+            access.value = MemberAccess.preview(MemberTier.SUPPORTER)
+            theme.value = AppTheme.GOLD
+            homeFocus.requestFocus()
+        }
+        compose.onNodeWithText("Supporter").assertExists()
+        assertEquals(SupporterThemeColors.Gold.focusBackground, focusedFill())
+
+        compose.runOnIdle {
+            access.value = MemberAccess.preview(MemberTier.SUPPORTER_PLUS)
+            theme.value = AppTheme.ARCTIC_BLUE
+        }
+        compose.onNodeWithText("Supporter+").assertExists()
+        assertEquals(SupporterThemeColors.ArcticBlue.focusBackground, focusedFill())
+
+        compose.runOnIdle { profileFocus.requestFocus() }
+        compose.onNodeWithText("Supporter+").assertDoesNotExist()
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        compose.onNodeWithText(context.getString(R.string.sidebar_switch_profile)).assertExists()
+    }
 
     @Test(timeout = 5_000L)
     fun focusHandoffStopsWhenEveryTargetRejectsFocus() {
