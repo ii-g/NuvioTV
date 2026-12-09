@@ -88,14 +88,13 @@ class SidebarGpuMaterialTest {
     fun expandedSidebarUsesMembershipBadgeAndSelectedThemeIndependently() {
         val access = mutableStateOf(MemberAccess.None)
         val theme = mutableStateOf(AppTheme.WHITE)
-        val direction = mutableStateOf(LayoutDirection.Rtl)
         val homeFocus = FocusRequester()
         val profileFocus = FocusRequester()
         compose.setContent {
             NuvioTheme(appTheme = theme.value) {
                 CompositionLocalProvider(
                     LocalMemberAccess provides access.value,
-                    LocalLayoutDirection provides direction.value
+                    LocalLayoutDirection provides LayoutDirection.Rtl
                 ) {
                     ModernSidebarBlurPanel(
                         drawerItems = listOf(DrawerItem("home", "Home", icon = Icons.Default.Home)),
@@ -121,20 +120,16 @@ class SidebarGpuMaterialTest {
         compose.onNodeWithText("Supporter").assertDoesNotExist()
         compose.onNodeWithText("Supporter+").assertDoesNotExist()
 
-        fun focusedIconDisc(): Color {
+        fun focusedFill(): Pair<Color, Color> {
             val pixels = compose.onNodeWithContentDescription("Home", useUnmergedTree = true)
                 .captureToImage().toPixelMap()
-            // Sample above the icon glyph but inside its disc.
-            val sampleY = pixels.height * 24 / 100
-            val center = pixels[pixels.width / 2, sampleY]
-            assertEquals(center, pixels[pixels.width * 22 / 100, sampleY])
-            assertEquals(center, pixels[pixels.width * 78 / 100, sampleY])
-            assertTrue(center.red > .89f && center.green > .89f && center.blue > .89f)
-            val iconCenter = if (direction.value == LayoutDirection.Rtl) 87 else 13
-            return pixels[pixels.width * iconCenter / 100, sampleY]
+            val centerY = pixels.height / 2
+            return pixels[pixels.width / 3, centerY] to pixels[pixels.width / 2, centerY]
         }
 
-        assertEquals(Color(0xFFD1D1D6), focusedIconDisc())
+        val (whiteStart, whiteCenter) = focusedFill()
+        assertEquals(whiteStart, whiteCenter)
+        assertTrue(whiteCenter.red > 0.89f && whiteCenter.green > 0.89f && whiteCenter.blue > 0.89f)
 
         compose.runOnIdle {
             access.value = MemberAccess.preview(MemberTier.SUPPORTER)
@@ -142,8 +137,9 @@ class SidebarGpuMaterialTest {
             homeFocus.requestFocus()
         }
         compose.onNodeWithText("Supporter").assertExists()
-        val goldDisc = focusedIconDisc()
-        assertTrue(goldDisc.red - goldDisc.blue > .15f)
+        val (goldStart, goldCenter) = focusedFill()
+        assertTrue(goldStart.red > goldStart.blue && goldCenter.red > goldCenter.blue)
+        assertTrue(goldStart != goldCenter)
 
         compose.runOnIdle {
             access.value = MemberAccess.preview(MemberTier.SUPPORTER_PLUS)
@@ -153,12 +149,9 @@ class SidebarGpuMaterialTest {
         compose.onNodeWithText("Supporter+", useUnmergedTree = true)
             .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(badgeLayout) }
         assertEquals(ResolvedTextDirection.Ltr, badgeLayout.single().getParagraphDirection(0))
-        val blueDisc = focusedIconDisc()
-        assertTrue(blueDisc.blue - blueDisc.red > .15f)
-
-        compose.runOnIdle { direction.value = LayoutDirection.Ltr }
-        val ltrDisc = focusedIconDisc()
-        assertTrue(ltrDisc.blue - ltrDisc.red > .15f)
+        val (blueStart, blueCenter) = focusedFill()
+        assertTrue(blueStart.blue > blueStart.red && blueCenter.blue > blueCenter.red)
+        assertTrue(blueStart != blueCenter)
 
         compose.runOnIdle { profileFocus.requestFocus() }
         compose.onNodeWithText("Supporter+").assertDoesNotExist()

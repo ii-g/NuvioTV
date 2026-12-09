@@ -449,20 +449,33 @@ private fun GlassNavigationItem(
     var hasRowFocus by remember { mutableStateOf(false) }
     val active = (highlighted || hasRowFocus) && focusEnabled
     val useAccent = active && NuvioTheme.currentTheme != AppTheme.WHITE
+    val palette = NuvioTheme.palette
     val rowBackground = when {
         active -> GlassFocusedColor
         selected -> GlassSelectedColor
         else -> Color.Transparent
     }
-    val rowInk = if (active) GlassFocusedInk else GlassIdleInk
-    val palette = NuvioTheme.palette
-    val iconInk = if (useAccent && palette.secondary.luminance() < .179f) Color.White else rowInk
-    val iconBackground = if (useAccent) {
-        val accentBrush = remember(palette) { palette.accentBrush() }
-        Modifier.background(accentBrush, CircleShape)
+    val accentInk = remember(palette.accentGradient) {
+        val darkest = palette.accentGradient.minOf { it.luminance() }
+        val lightest = palette.accentGradient.maxOf { it.luminance() }
+        val blackContrast = (darkest + 0.05f) / 0.05f
+        val whiteContrast = 1.05f / (lightest + 0.05f)
+        if (blackContrast >= whiteContrast) Color.Black else Color.White
+    }
+    val rowInk = when {
+        useAccent -> accentInk
+        active -> GlassFocusedInk
+        else -> GlassIdleInk
+    }
+    val rowDisc = when {
+        useAccent -> accentInk.copy(alpha = 0.12f)
+        active -> Color(0xFFD1D1D6)
+        else -> Color.White.copy(alpha = 0.10f)
+    }
+    val capsuleBackground = if (useAccent) {
+        Modifier.background(palette.accentBrush(), shape)
     } else {
-        val discColor = if (active) Color(0xFFD1D1D6) else Color.White.copy(alpha = 0.10f)
-        Modifier.background(discColor, CircleShape)
+        Modifier.background(rowBackground, shape)
     }
     // Use a stable 336-unit focus slot and paint the actual capsule ourselves.
     // The idle 320-unit row is inset by 8 on each side; content stays aligned.
@@ -498,7 +511,7 @@ private fun GlassNavigationItem(
                     this.selected = selected
                 }
                 .padding(horizontal = horizontalInset.dp)
-                .background(rowBackground, shape)
+                .then(capsuleBackground)
                 .padding(start = ((if (active) 8f else 0f) * referenceScale).dp,
                     end = ((if (active) 24f else 16f) * referenceScale).dp),
             verticalAlignment = Alignment.CenterVertically
@@ -507,15 +520,12 @@ private fun GlassNavigationItem(
                 modifier = Modifier.size((66 * referenceScale).dp),
                 contentAlignment = Alignment.Center
             ) {
-                Box(
-                    modifier = Modifier.size((44 * referenceScale).dp).then(iconBackground),
-                    contentAlignment = Alignment.Center
-                ) {
-                    if (icon != null) {
-                        Icon(imageVector = icon, contentDescription = null, tint = iconInk, modifier = Modifier.size((26 * referenceScale).dp))
-                    } else if (iconRes != null) {
-                        Icon(painter = rememberRawSvgPainter(iconRes), contentDescription = null, tint = iconInk, modifier = Modifier.size((26 * referenceScale).dp))
-                    }
+                Box(modifier = Modifier.size((44 * referenceScale).dp).background(rowDisc, CircleShape), contentAlignment = Alignment.Center) {
+                if (icon != null) {
+                    Icon(imageVector = icon, contentDescription = null, tint = rowInk, modifier = Modifier.size((26 * referenceScale).dp))
+                } else if (iconRes != null) {
+                    Icon(painter = rememberRawSvgPainter(iconRes), contentDescription = null, tint = rowInk, modifier = Modifier.size((26 * referenceScale).dp))
+                }
                 }
             }
             Spacer(Modifier.width((2 * referenceScale).dp))
