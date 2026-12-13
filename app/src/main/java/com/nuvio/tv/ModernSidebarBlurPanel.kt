@@ -433,6 +433,15 @@ private fun SidebarClock(referenceScale: Float) {
 }
 
 @Composable
+private fun rememberSidebarAccentInk(gradient: List<Color>): Color = remember(gradient) {
+    val darkest = gradient.minOf { it.luminance() }
+    val lightest = gradient.maxOf { it.luminance() }
+    val blackContrast = (darkest + 0.05f) / 0.05f
+    val whiteContrast = 1.05f / (lightest + 0.05f)
+    if (blackContrast >= whiteContrast) Color.Black else Color.White
+}
+
+@Composable
 private fun GlassNavigationItem(
     label: String,
     iconRes: Int?,
@@ -455,13 +464,7 @@ private fun GlassNavigationItem(
         selected -> GlassSelectedColor
         else -> Color.Transparent
     }
-    val accentInk = remember(palette.accentGradient) {
-        val darkest = palette.accentGradient.minOf { it.luminance() }
-        val lightest = palette.accentGradient.maxOf { it.luminance() }
-        val blackContrast = (darkest + 0.05f) / 0.05f
-        val whiteContrast = 1.05f / (lightest + 0.05f)
-        if (blackContrast >= whiteContrast) Color.Black else Color.White
-    }
+    val accentInk = rememberSidebarAccentInk(palette.accentGradient)
     val rowInk = when {
         useAccent -> accentInk
         active -> GlassFocusedInk
@@ -794,9 +797,16 @@ internal fun SidebarProfilePicker(
                                         ProfileAvatarCircle(name = profile.name, colorHex = profile.colorHex,
                                             size = (160 * referenceScale).dp, avatarImageUrl = profile.avatarUrl, imageCrossfade = false)
                                         if (profile.id == activeId) {
-                                            Box(Modifier.align(Alignment.TopEnd).size((36 * referenceScale).dp)
-                                                .background(Color(0xFF30D158), CircleShape), contentAlignment = Alignment.Center) {
-                                                Text("✓", color = Color.White, fontSize = (16 * referenceScale).sp)
+                                            val palette = NuvioTheme.palette
+                                            val badgeBrush = remember(palette) { palette.accentBrush() }
+                                            val checkColor = rememberSidebarAccentInk(palette.accentGradient)
+                                            Box(
+                                                modifier = Modifier.align(Alignment.TopEnd)
+                                                    .size((36 * referenceScale).dp)
+                                                    .background(badgeBrush, CircleShape),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Text("✓", color = checkColor, fontSize = (16 * referenceScale).sp)
                                             }
                                         }
                                         if (profile.id == switchingProfileId) {
