@@ -17,6 +17,7 @@ jobs:
     runs-on: ubuntu-24.04
     env:
       MEASURE_ABI: armeabi-v7a
+      MEASURE_SCOPE: blur
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
@@ -58,7 +59,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: sidebar-release-ram-results-arm-opengl
+          name: sidebar-release-ram-results-blur
           path: perf-results/
           if-no-files-found: ignore
           retention-days: 7

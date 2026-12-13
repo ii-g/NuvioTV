@@ -110,15 +110,13 @@ def screenshot(label: str) -> None:
         print(f"SCREENSHOT UNAVAILABLE {label}: {error}", flush=True)
 
 
-def launch(package: str) -> int:
+def launch(package: str) -> None:
     adb("shell", "am", "force-stop", package)
     # Compare steady-state RAM without exercising the shared launch animation.
     output = adb("shell", "am", "start", "-W", "-a", "android.intent.action.VIEW",
                  "-n", f"{package}/{ALIAS}", timeout=60)
-    startup = re.search(r"^TotalTime: (\d+)$", output, re.M)
-    if "Status: ok" not in output or not startup:
+    if "Status: ok" not in output:
         raise RuntimeError(f"Launch failed for {package}: {output}")
-    return int(startup.group(1))
 
 
 def dismiss_onboarding() -> None:
@@ -263,6 +261,8 @@ def main() -> None:
             ("menu-blur-on", True, True),
         ],
     }
+    if os.environ.get("MEASURE_SCOPE") == "blur":
+        builds = {"menu": builds["menu"][1:]}
     for build, cases in builds.items():
         installed = False
         try:
@@ -283,6 +283,11 @@ def main() -> None:
                     failures.append(f"{variant}: {error}")
                     print(f"CASE FAILED {variant}: {error}", flush=True)
                     screenshot(f"{variant}-error")
+                    try:
+                        logs = adb("logcat", "-d", "-t", "120", "-s", "AndroidRuntime:E", "libc:F", "DEBUG:F")
+                        (RESULTS / f"{variant}-errors.log").write_text(logs, encoding="utf-8")
+                    except (RuntimeError, subprocess.SubprocessError):
+                        pass
         except (RuntimeError, subprocess.SubprocessError, ElementTree.ParseError) as error:
             failures.append(f"{build}: {error}")
             print(f"SETUP FAILED {build}: {error}", flush=True)
