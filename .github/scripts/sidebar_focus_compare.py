@@ -358,10 +358,47 @@ def measure(row: str, item: int, role: str) -> dict:
     return {"row": row, "item": item, "before": before, "opened": opened, "after": after}
 
 
+def verify_legacy_order() -> dict:
+    before = focus_card("B", 1)
+    if "Focus B 02" not in before["visible"]:
+        raise RuntimeError("The lower fixture row is not visible before opening the menu")
+    adb("shell", "input", "keyevent", "--longpress", "KEYCODE_BACK")
+    opened, _ = wait_for_label("Settings")
+    screenshot("legacy-sidebar-order")
+    destinations = ("Search", "Home", "Discover", "Library", "Calendar", "Settings")
+    order = sorted(
+        ((bounds(node)[1], node.get("text")) for node in opened.iter("node")
+         if node.get("text") in destinations),
+    )
+    actual = list(dict.fromkeys(label for _, label in order))
+    expected = [label for label in destinations if label in actual]
+    if actual != expected or not {"Search", "Home", "Library", "Settings"}.issubset(actual):
+        raise RuntimeError(f"Unexpected sidebar order: {actual}")
+    focus_path = []
+    for label, button in (("Home", "KEYCODE_DPAD_UP"), ("Search", "KEYCODE_DPAD_DOWN"),
+                          ("Home", "KEYCODE_DPAD_CENTER")):
+        _, focused_nodes = descendants_of_focused(ui())
+        if not any(label == node.get("text") or label in node.get("content-desc", "").split(", ")
+                   for node in focused_nodes):
+            names = [(node.get("text"), node.get("content-desc")) for node in focused_nodes]
+            raise RuntimeError(f"Expected {label} to be focused, got {names}")
+        focus_path.append(label)
+        key(button)
+    for _ in range(6):
+        after = describe(ui())
+        if not after["drawer_expanded"] and "Focus B 02" not in after["visible"]:
+            foreground(PACKAGE)
+            screenshot("home-after-reselection")
+            return {"order": actual, "focus_path": focus_path, "before": before["card"],
+                    "home_scrolled_to_top": True}
+    raise RuntimeError(f"Reselecting Home did not scroll away from the lower row: {after}")
+
+
 def main() -> None:
     apk = os.environ["FOCUS_APK"]
     role = os.environ["FOCUS_ROLE"]
     samples = []
+    order_result = None
     error = None
     with ThreadingHTTPServer(("127.0.0.1", FIXTURE_PORT), FixtureHandler) as server:
         Thread(target=server.serve_forever, daemon=True).start()
@@ -375,10 +412,14 @@ def main() -> None:
             configure_legacy_sidebar()
             launch(PACKAGE)
             install_fixture()
-            for row, item in CASES:
-                sample = measure(row, item, role)
-                samples.append(sample)
-                print("FOCUS_RESULT " + json.dumps(sample), flush=True)
+            if role == "legacy-order":
+                order_result = verify_legacy_order()
+                print("ORDER_RESULT " + json.dumps(order_result), flush=True)
+            else:
+                for row, item in CASES:
+                    sample = measure(row, item, role)
+                    samples.append(sample)
+                    print("FOCUS_RESULT " + json.dumps(sample), flush=True)
         except (RuntimeError, subprocess.SubprocessError, ElementTree.ParseError) as failure:
             error = str(failure)
             print(f"FOCUS_ERROR {error}", flush=True)
@@ -399,10 +440,14 @@ def main() -> None:
                 pass
         finally:
             server.shutdown()
-    result = {"role": role, "samples": samples, "error": error}
+    result = {"role": role, "samples": samples, "order_check": order_result, "error": error}
     (RESULTS / "summary.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
     with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
         summary.write(f"## Sidebar exit focus on {role}\n\n")
+        if order_result:
+            summary.write("- First-to-last destinations: " + ", ".join(order_result["order"]) + "\n")
+            summary.write("- Remote focus: Home → Search → Home\n")
+            summary.write("- Selecting Home returned the screen to the top.\n")
         for sample in samples:
             before = sample["before"]["card"]
             after = sample["after"]["card"]

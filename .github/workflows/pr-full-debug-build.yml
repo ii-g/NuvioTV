@@ -1,41 +1,44 @@
-name: Compare legacy sidebar exit focus on Android TV
+name: Verify the legacy sidebar order on Android TV
 
 on:
   workflow_dispatch:
+    inputs:
+      build_run_id:
+        description: Run ID of the verified ARM 32-bit APK build
+        required: true
+        type: string
 
 permissions:
   contents: read
   actions: read
 
 concurrency:
-  group: sidebar-focus-measure-${{ github.ref }}
+  group: sidebar-order-check-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  compare:
-    name: Measure focus in ${{ matrix.role }} Release
+  check:
+    name: Check the legacy menu order and Home shortcut
     runs-on: ubuntu-24.04
     timeout-minutes: 25
-    strategy:
-      fail-fast: false
-      matrix:
-        role: [published, dev]
     env:
-      FOCUS_ROLE: ${{ matrix.role }}
-      FOCUS_APK: focus-release.apk
+      FOCUS_ROLE: legacy-order
+      FOCUS_PACKAGE: com.nuvio.tv
+      FOCUS_APK: sidebar-order.apk
 
     steps:
       - uses: actions/checkout@v4
 
-      - name: Download the verified APK from build 137
+      - name: Download the verified ARM 32-bit APK
         env:
           GH_TOKEN: ${{ github.token }}
+          BUILD_RUN_ID: ${{ inputs.build_run_id }}
         run: |
-          artifact="nuvio-beta6-$FOCUS_ROLE-armeabi-v7a-focustest.apk"
-          id=$(gh api repos/ii-g/NuvioTV/actions/runs/49111610361/artifacts \
+          artifact=nuvio-sidebar-beta6-armeabi-v7a-login.apk
+          id=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN_ID/artifacts" \
             --jq ".artifacts[] | select(.name == \"$artifact\" and .expired == false) | .id")
           test -n "$id"
-          gh api "repos/ii-g/NuvioTV/actions/artifacts/$id/zip" > "$FOCUS_APK"
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$FOCUS_APK"
           unzip -tq "$FOCUS_APK"
 
       - name: Enable KVM
@@ -44,7 +47,7 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
 
-      - name: Record focus before and after one closing tap
+      - name: Verify order and focus with D-pad input
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 34
@@ -59,7 +62,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: sidebar-focus-${{ matrix.role }}
+          name: sidebar-order-samples
           path: focus-results/
           if-no-files-found: ignore
           retention-days: 7
