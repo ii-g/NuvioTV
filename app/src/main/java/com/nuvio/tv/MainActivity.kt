@@ -1257,6 +1257,13 @@ open class MainActivity : ComponentActivity() {
                         buildList {
                             add(
                                 DrawerItem(
+                                    route = Screen.Search.route,
+                                    label = strNavSearch,
+                                    iconRes = R.raw.sidebar_search
+                                )
+                            )
+                            add(
+                                DrawerItem(
                                     route = Screen.Home.route,
                                     label = strNavHome,
                                     icon = Icons.Default.Home
@@ -1271,13 +1278,6 @@ open class MainActivity : ComponentActivity() {
                                     )
                                 )
                             }
-                            add(
-                                DrawerItem(
-                                    route = Screen.Search.route,
-                                    label = strNavSearch,
-                                    iconRes = R.raw.sidebar_search
-                                )
-                            )
                             add(
                                 DrawerItem(
                                     route = Screen.Library.route,
@@ -1306,7 +1306,7 @@ open class MainActivity : ComponentActivity() {
                     val selectedDrawerRoute = drawerItems.firstOrNull { item ->
                         currentRoute == item.route || currentRoute?.startsWith("${item.route}/") == true
                     }?.route
-                    val selectedDrawerItem = drawerItems.firstOrNull { it.route == selectedDrawerRoute } ?: drawerItems.first()
+                    val selectedDrawerItem = drawerItems.first { it.route == (selectedDrawerRoute ?: Screen.Home.route) }
 
                     val confirmExitEnabled by profileManager.confirmExitEnabled.collectAsState()
                     var backPressedOnce by remember { mutableStateOf(false) }
@@ -1449,9 +1449,7 @@ open class MainActivity : ComponentActivity() {
                                         startDestination = startDestination,
                                         currentRoute = currentRoute,
                                         rootRoutes = rootRoutes,
-                                        drawerItems = remember(drawerItems) {
-                                            drawerItems.sortedBy { if (it.route == Screen.Search.route) 0 else 1 }
-                                        },
+                                        drawerItems = drawerItems,
                                         selectedDrawerRoute = selectedDrawerRoute,
                                         selectedDrawerItem = selectedDrawerItem,
                                         sidebarCollapsed = sidebarCollapsed,
