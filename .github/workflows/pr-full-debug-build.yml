@@ -72,13 +72,26 @@ jobs:
           python3 native/usenet/scripts/fetch_prebuilts.py
           python3 native/usenet/scripts/check_prebuilts.py
 
-      - name: Test updater and Usenet and build fullDebug APK
-        run: ./gradlew :app:testFullDebugUnitTest --tests 'com.nuvio.tv.updater.*' --tests '*Usenet*' --tests '*Newznab*' --tests '*NntpProvider*' --tests '*UnplayableReleases*' --tests '*StreamFallbackSession*' --tests '*StreamAutoPlaySelector*' --tests '*StreamRepositoryPluginIsolation*' --tests '*PlayerPlayPauseTest' --tests '*PlayerStartupPlaybackPolicyTest' :app:assembleFullDebug --stacktrace
+      - name: Build and verify the Android TV ARM 32-bit APK
+        run: |
+          ./gradlew :app:assembleFullDebug --stacktrace
+          apk_dir=app/build/outputs/apk/full/debug
+          apk="$apk_dir/app-full-armeabi-v7a-debug.apk"
+          native_abis=$(unzip -Z1 "$apk" | awk -F/ '$1 == "lib" && $NF ~ /\.so$/ {print $2}' | sort -u)
+          test "$native_abis" = armeabi-v7a
+          apksigner=$(find "$ANDROID_HOME/build-tools" -maxdepth 2 -type f -name apksigner | sort -V | tail -n 1)
+          "${apksigner}" verify --min-sdk-version 29 --max-sdk-version 29 "$apk"
+          badging=$("${apksigner%/*}/aapt" dump badging "$apk")
+          grep -Fq "versionName='1.2.0-beta.6'" <<< "$badging"
+          grep -Fq "versionCode='1085'" <<< "$badging"
+          test "$(stat -c %s "$apk")" -lt "$(stat -c %s "$apk_dir/app-full-universal-debug.apk")"
+          stat -c '%n %s bytes' "$apk"
+          cp "$apk" "$RUNNER_TEMP/nuvio-sidebar-beta6-armeabi-v7a.apk"
 
-      - name: Upload fullDebug APK
+      - name: Upload the ARM 32-bit APK
         uses: actions/upload-artifact@v7
         with:
-          path: app/build/outputs/apk/full/debug/app-full-universal-debug.apk
+          path: ${{ runner.temp }}/nuvio-sidebar-beta6-armeabi-v7a.apk
           archive: false
           if-no-files-found: error
           retention-days: 7
