@@ -1,84 +1,185 @@
-name: PR Full Debug Build
+name: Compare sidebar RAM in Release
 
 on:
-  pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
-    branches: [dev]
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: pr-full-debug-build-${{ github.event.pull_request.number || github.ref }}
+  group: sidebar-release-ram-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  BASE_SHA: 8cee08ad935caf27adbca3458669222b8a554ce9
+  MENU_SHA: d74b92bbaed318e990a69d056f0c0a1c8ac714dd
+
 jobs:
-  full-debug-build:
-    name: Build fullDebug APK
+  build:
+    name: Build and verify both fullRelease APKs
     runs-on: ubuntu-latest
-
+    timeout-minutes: 55
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
-      - name: Set up Java
-        uses: actions/setup-java@v4
+      - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "17"
           cache: gradle
 
-      - name: Prepare local properties
-        env:
-          LOCAL_PROPERTIES_BASE64: ${{ secrets.LOCAL_PROPERTIES_BASE64 }}
-          LOCAL_DEV_PROPERTIES_BASE64: ${{ secrets.LOCAL_DEV_PROPERTIES_BASE64 }}
+      - name: Prepare both pinned checkouts and one test signing key
         run: |
-          if [ -n "$LOCAL_PROPERTIES_BASE64" ]; then
-            printf '%s' "$LOCAL_PROPERTIES_BASE64" | base64 --decode > local.properties
-          else
-            touch local.properties
-          fi
+          git fetch --no-tags --depth=2 origin "$MENU_SHA"
+          test "$(git rev-parse "$MENU_SHA^")" = "$BASE_SHA"
+          git worktree add --detach "$RUNNER_TEMP/base" "$BASE_SHA"
+          git worktree add --detach "$RUNNER_TEMP/menu" "$MENU_SHA"
 
-          if [ -n "$LOCAL_DEV_PROPERTIES_BASE64" ]; then
-            printf '%s' "$LOCAL_DEV_PROPERTIES_BASE64" | base64 --decode > local.dev.properties
-          else
-            touch local.dev.properties
-          fi
-
-      - name: Prepare CI signing config
-        run: |
-          keytool -genkeypair \
-            -v \
-            -keystore "$RUNNER_TEMP/ci-debug.jks" \
-            -storepass android \
-            -alias androiddebugkey \
-            -keypass android \
-            -dname "CN=Android Debug,O=Android,C=US" \
-            -keyalg RSA \
-            -keysize 2048 \
-            -validity 10000
-
+          keytool -genkeypair -keystore "$RUNNER_TEMP/ram-test.jks" -storepass android \
+            -alias androiddebugkey -keypass android -dname "CN=Nuvio RAM Test,O=Android,C=US" \
+            -keyalg RSA -keysize 2048 -validity 10000
           {
-            echo "NUVIO_RELEASE_STORE_FILE=$RUNNER_TEMP/ci-debug.jks"
+            echo "NUVIO_RELEASE_STORE_FILE=$RUNNER_TEMP/ram-test.jks"
             echo "NUVIO_RELEASE_KEY_ALIAS=androiddebugkey"
             echo "NUVIO_RELEASE_KEY_PASSWORD=android"
             echo "NUVIO_RELEASE_STORE_PASSWORD=android"
+            echo "CI_USE_DEBUG_SIGNING=false"
           } >> "$GITHUB_ENV"
 
-      - name: Verify Usenet Android sidecars
+      - name: Assemble both builds with identical Release settings
+        env:
+          # Public client configuration from NuvioMedia/self-host.
+          CLOUD_URL: https://api.nuvio.tv
+          CLOUD_PUBLISHABLE_KEY: sb_publishable_1Clq8rlTVACkdcZuqr6_AD__xUUC_EN
         run: |
-          python3 -m unittest discover -s tests -p 'usenet_prebuilts_test.py'
-          python3 native/usenet/scripts/fetch_prebuilts.py
-          python3 native/usenet/scripts/check_prebuilts.py
+          mkdir -p "$RUNNER_TEMP/tv-apks" "$RUNNER_TEMP/emulator-apks"
+          for build in base menu; do
+            checkout="$RUNNER_TEMP/$build"
+            python3 - "$checkout" <<'PY'
+          import os
+          from pathlib import Path
+          import sys
 
-      - name: Test updater and Usenet and build fullDebug APK
-        run: ./gradlew :app:testFullDebugUnitTest --tests 'com.nuvio.tv.updater.*' --tests '*Usenet*' --tests '*Newznab*' --tests '*NntpProvider*' --tests '*UnplayableReleases*' --tests '*StreamFallbackSession*' --tests '*StreamAutoPlaySelector*' --tests '*StreamRepositoryPluginIsolation*' --tests '*PlayerPlayPauseTest' --tests '*PlayerStartupPlaybackPolicyTest' :app:assembleFullDebug --stacktrace
+          checkout = Path(sys.argv[1])
+          gradle = checkout / "app/build.gradle.kts"
+          content = gradle.read_text()
+          # Same test package on both builds, so they can replace each other on a TV.
+          changes = {
+              "        release {\n            isMinifyEnabled = true":
+                  '        release {\n            applicationIdSuffix = ".ramtest"\n            isMinifyEnabled = true',
+              'include("armeabi-v7a", "arm64-v8a", "x86", "x86_64")': 'include("armeabi-v7a", "x86")',
+              "isUniversalApk = true": "isUniversalApk = false",
+          }
+          for old, new in changes.items():
+              if content.count(old) != 1:
+                  raise SystemExit(f"Expected one matching Release setting: {old}")
+              content = content.replace(old, new)
+          gradle.write_text(content)
+          (checkout / "local.properties").write_text(
+              f'NUVIO_SUPABASE_URL={os.environ["CLOUD_URL"]}\n'
+              f'NUVIO_SUPABASE_ANON_KEY={os.environ["CLOUD_PUBLISHABLE_KEY"]}\n'
+          )
+          PY
+            echo "::group::Build Release $build"
+            (
+              cd "$checkout"
+              python3 native/usenet/scripts/fetch_prebuilts.py
+              python3 native/usenet/scripts/check_prebuilts.py
+              ./gradlew :app:assembleFullRelease --build-cache --stacktrace
+            )
+            echo "::endgroup::"
+            output="$checkout/app/build/outputs/apk/full/release"
+            cp "$output/app-full-armeabi-v7a-release.apk" \
+              "$RUNNER_TEMP/tv-apks/nuvio-beta6-$build-armeabi-v7a-release-ramtest.apk"
+            cp "$output/app-full-x86-release.apk" "$RUNNER_TEMP/emulator-apks/$build.apk"
+          done
 
-      - name: Upload fullDebug APK
+      - name: Check APK ABI, version and shared signing certificate
+        run: |
+          apksigner=$(find "$ANDROID_HOME/build-tools" -maxdepth 2 -type f -name apksigner | sort -V | tail -n 1)
+          signer=''
+          for build in base menu; do
+            for abi in armeabi-v7a x86; do
+              if [[ "$abi" == armeabi-v7a ]]; then
+                apk="$RUNNER_TEMP/tv-apks/nuvio-beta6-$build-$abi-release-ramtest.apk"
+              else
+                apk="$RUNNER_TEMP/emulator-apks/$build.apk"
+              fi
+              native_abis=$(unzip -Z1 "$apk" | awk -F/ '$1 == "lib" && $NF ~ /\.so$/ {print $2}' | sort -u)
+              test "$native_abis" = "$abi"
+              badging=$("${apksigner%/*}/aapt" dump badging "$apk")
+              grep -Fq "package: name='com.nuvio.tv.ramtest' versionCode='1085' versionName='1.2.0-beta.6'" <<< "$badging"
+              if grep -q '^application-debuggable' <<< "$badging"; then
+                echo "Unexpected debuggable APK: $apk" >&2
+                exit 1
+              fi
+              signing=$("$apksigner" verify --min-sdk-version 29 --max-sdk-version 34 --print-certs "$apk")
+              certificate=$(awk -F ': ' '/^Signer #1 certificate SHA-256 digest:/ {print $2}' <<< "$signing")
+              test -n "$certificate"
+              if [[ -z "$signer" ]]; then signer="$certificate"; fi
+              test "$certificate" = "$signer"
+              stat -c '%n %s bytes' "$apk"
+            done
+          done
+
+      - name: Upload original ARM 32-bit APK
         uses: actions/upload-artifact@v7
         with:
-          path: app/build/outputs/apk/full/debug/app-full-universal-debug.apk
+          path: ${{ runner.temp }}/tv-apks/nuvio-beta6-base-armeabi-v7a-release-ramtest.apk
           archive: false
           if-no-files-found: error
+          retention-days: 7
+
+      - name: Upload sidebar ARM 32-bit APK
+        uses: actions/upload-artifact@v7
+        with:
+          path: ${{ runner.temp }}/tv-apks/nuvio-beta6-menu-armeabi-v7a-release-ramtest.apk
+          archive: false
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Upload matching x86 emulator builds
+        uses: actions/upload-artifact@v4
+        with:
+          name: sidebar-release-ram-x86
+          path: ${{ runner.temp }}/emulator-apks/*.apk
+          if-no-files-found: error
+          retention-days: 7
+
+  measure:
+    name: Compare PSS on Android TV 14
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: sidebar-release-ram-x86
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Measure three launches per setting on one TV emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: android-tv
+          arch: x86
+          profile: tv_1080p
+          emulator-options: -no-window -noaudio -no-boot-anim -gpu swiftshader_indirect -cores 2 -memory 3072
+          disable-animations: false
+          script: python3 -u .github/scripts/sidebar_release_ram.py
+
+      - name: Upload RAM readings and screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: sidebar-release-ram-results
+          path: perf-results/
+          if-no-files-found: ignore
           retention-days: 7
