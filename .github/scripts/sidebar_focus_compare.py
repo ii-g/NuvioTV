@@ -8,7 +8,7 @@ from pathlib import Path
 import re
 import struct
 import subprocess
-from threading import Thread
+from threading import Event, Thread
 import time
 from urllib.parse import unquote
 from xml.etree import ElementTree
@@ -20,6 +20,7 @@ RESULTS = Path("focus-results")
 RESULTS.mkdir(exist_ok=True)
 FIXTURE_PORT = 8765
 FIXTURE_NAME = "Sidebar Focus Fixture"
+MANIFEST_REQUESTED = Event()
 CLOSE = "KEYCODE_DPAD_RIGHT"
 CASES = (("A", 1), ("A", 4), ("B", 1), ("B", 4))
 
@@ -238,6 +239,7 @@ class FixtureHandler(BaseHTTPRequestHandler):
                 "catalogs": [{"id": key, "type": "movie", "name": f"Focus Row {key[-1].upper()}"}
                              for key in CATALOGS],
             })
+            MANIFEST_REQUESTED.set()
         elif path.startswith("/catalog/movie/"):
             catalog = path.split("/")[3].removesuffix(".json")
             self.send_json({"metas": CATALOGS.get(catalog, [])})
@@ -274,13 +276,15 @@ def install_fixture() -> None:
     time.sleep(1)
     adb("shell", "input", "text", MANIFEST_URL)
     key("KEYCODE_ENTER")
-    time.sleep(3)
-    if node_with_label(ui(), FIXTURE_NAME) is None:
+    if not MANIFEST_REQUESTED.wait(5):
         ime_state = adb("shell", "dumpsys", "input_method")
         if "mInputShown=true" in ime_state or "mIsInputViewShown=true" in ime_state:
             key("KEYCODE_BACK")
         click_label("Install")
-        wait_for_label(FIXTURE_NAME, attempts=10)
+        if not MANIFEST_REQUESTED.wait(12):
+            raise RuntimeError("Addons never requested the local fixture manifest")
+    # The Installed list may be offscreen. Check the actual catalog cards on Home.
+    time.sleep(5)
     launch(PACKAGE)
     wait_for_label("Focus A 01", attempts=10)
 
@@ -367,7 +371,22 @@ def main() -> None:
                 print("FOCUS_RESULT " + json.dumps(sample), flush=True)
         except (RuntimeError, subprocess.SubprocessError, ElementTree.ParseError) as failure:
             error = str(failure)
+            print(f"FOCUS_ERROR {error}", flush=True)
             screenshot(f"{role}-error")
+            tree = RESULTS / "last-screen.xml"
+            if tree.exists():
+                root = ElementTree.parse(tree).getroot()
+                labels = [
+                    node.get("text") or node.get("content-desc")
+                    for node in root.iter("node")
+                    if node.get("text") or node.get("content-desc")
+                ]
+                print("FOCUS_LAST_LABELS " + json.dumps(labels[:80]), flush=True)
+            try:
+                logs = adb("logcat", "-d", "-t", "300", "-s", "AddonRepositoryImpl", "AndroidRuntime:E", "libc:F")
+                (RESULTS / f"{role}-errors.log").write_text(logs, encoding="utf-8")
+            except (RuntimeError, subprocess.SubprocessError):
+                pass
         finally:
             server.shutdown()
     result = {"role": role, "samples": samples, "error": error}
