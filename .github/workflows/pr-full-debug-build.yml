@@ -94,34 +94,6 @@ jobs:
             cp "$output/app-full-x86-release.apk" "$RUNNER_TEMP/emulator-apks/$build.apk"
           done
 
-      - name: Check APK ABI, version and shared signing certificate
-        run: |
-          apksigner=$(find "$ANDROID_HOME/build-tools" -maxdepth 2 -type f -name apksigner | sort -V | tail -n 1)
-          signer=''
-          for build in base menu; do
-            for abi in armeabi-v7a x86; do
-              if [[ "$abi" == armeabi-v7a ]]; then
-                apk="$RUNNER_TEMP/tv-apks/nuvio-beta6-$build-$abi-release-ramtest.apk"
-              else
-                apk="$RUNNER_TEMP/emulator-apks/$build.apk"
-              fi
-              native_abis=$(unzip -Z1 "$apk" | awk -F/ '$1 == "lib" && $NF ~ /\.so$/ {print $2}' | sort -u)
-              test "$native_abis" = "$abi"
-              badging=$("${apksigner%/*}/aapt" dump badging "$apk")
-              grep -Fq "package: name='com.nuvio.tv.ramtest' versionCode='1085' versionName='1.2.0-beta.6'" <<< "$badging"
-              if grep -q '^application-debuggable' <<< "$badging"; then
-                echo "Unexpected debuggable APK: $apk" >&2
-                exit 1
-              fi
-              signing=$("$apksigner" verify --min-sdk-version 29 --max-sdk-version 34 --print-certs "$apk")
-              certificate=$(awk -F ': ' '/^Signer #1 certificate SHA-256 digest:/ {print $2}' <<< "$signing")
-              test -n "$certificate"
-              if [[ -z "$signer" ]]; then signer="$certificate"; fi
-              test "$certificate" = "$signer"
-              stat -c '%n %s bytes' "$apk"
-            done
-          done
-
       - name: Upload original ARM 32-bit APK
         uses: actions/upload-artifact@v7
         with:
@@ -145,6 +117,45 @@ jobs:
           path: ${{ runner.temp }}/emulator-apks/*.apk
           if-no-files-found: error
           retention-days: 7
+
+      - name: Check APK ABI, version and shared signing certificate
+        run: |
+          apksigner=$(find "$ANDROID_HOME/build-tools" -maxdepth 2 -type f -name apksigner | sort -V | tail -n 1)
+          echo "Inspecting APKs with $apksigner"
+          signer=''
+          for build in base menu; do
+            for abi in armeabi-v7a x86; do
+              if [[ "$abi" == armeabi-v7a ]]; then
+                apk="$RUNNER_TEMP/tv-apks/nuvio-beta6-$build-$abi-release-ramtest.apk"
+              else
+                apk="$RUNNER_TEMP/emulator-apks/$build.apk"
+              fi
+              native_abis=$(unzip -Z1 "$apk" | awk -F/ '$1 == "lib" && $NF ~ /\.so$/ {print $2}' | sort -u)
+              echo "$(basename "$apk"): native ABIs $native_abis"
+              test "$native_abis" = "$abi"
+              badging=$("${apksigner%/*}/aapt" dump badging "$apk")
+              package=$(sed -n '/^package: /p' <<< "$badging")
+              echo "$package"
+              grep -Fq "name='com.nuvio.tv.ramtest'" <<< "$package"
+              grep -Fq "versionCode='1085'" <<< "$package"
+              grep -Fq "versionName='1.2.0-beta.6'" <<< "$package"
+              if grep -q '^application-debuggable' <<< "$badging"; then
+                echo "Unexpected debuggable APK: $apk" >&2
+                exit 1
+              fi
+              signing=$("$apksigner" verify --min-sdk-version 29 --max-sdk-version 34 --print-certs "$apk")
+              certificate=$(awk '/certificate SHA-256 digest:/ {print $NF; exit}' <<< "$signing")
+              if [[ ! "$certificate" =~ ^[0-9a-fA-F]{64}$ ]]; then
+                printf '%s\n' "$signing" >&2
+                echo "Unable to read signing certificate from $apk" >&2
+                exit 1
+              fi
+              echo "Signing certificate SHA-256: $certificate"
+              if [[ -z "$signer" ]]; then signer="$certificate"; fi
+              test "$certificate" = "$signer"
+              stat -c '%n %s bytes' "$apk"
+            done
+          done
 
   measure:
     name: Compare PSS on Android TV 14
