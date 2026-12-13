@@ -236,8 +236,8 @@ class FixtureHandler(BaseHTTPRequestHandler):
                 "id": "local.sidebar.focus.fixture", "version": "1.0.0",
                 "name": FIXTURE_NAME, "description": "Two deterministic movie rows",
                 "resources": ["catalog", "meta"], "types": ["movie"], "idPrefixes": ["focus:"],
-                "catalogs": [{"id": key, "type": "movie", "name": f"Focus Row {key[-1].upper()}"}
-                             for key in CATALOGS],
+                "catalogs": [{"id": key, "type": "movie", "name": f"Focus Row {key[-1].upper()}",
+                              "showInHome": True} for key in CATALOGS],
             })
             MANIFEST_REQUESTED.set()
         elif path.startswith("/catalog/movie/"):
@@ -286,7 +286,17 @@ def install_fixture() -> None:
     # The Installed list may be offscreen. Check the actual catalog cards on Home.
     time.sleep(5)
     launch(PACKAGE)
-    wait_for_label("Focus A 01", attempts=10)
+    wait_for_label("Home")
+    for _ in range(22):
+        root = ui()
+        if node_with_label(root, "Focus A 01") is not None:
+            focus_label("Focus A 01")
+            return
+        if any((node.get("text") or "").startswith("Focus Row A") for node in root.iter("node")):
+            time.sleep(1)
+        else:
+            key("KEYCODE_DPAD_DOWN")
+    raise RuntimeError("Could not scroll to fixture row A on Home")
 
 
 def label_for_card(node: ElementTree.Element) -> str | None:
