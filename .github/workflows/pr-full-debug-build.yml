@@ -46,6 +46,38 @@ jobs:
             touch local.dev.properties
           fi
 
+      - name: Configure official Nuvio Cloud client defaults
+        env:
+          # Public client configuration published by NuvioMedia/self-host.
+          CLOUD_URL: 'https://api.nuvio.tv'
+          CLOUD_PUBLISHABLE_KEY: 'sb_publishable_1Clq8rlTVACkdcZuqr6_AD__xUUC_EN'
+        run: |
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+          files = [Path("local.dev.properties"), Path("local.properties")]
+          def read_value(name):
+              for file in files:
+                  for line in reversed(file.read_text().splitlines()):
+                      if line.startswith(name + "="):
+                          value = line.split("=", 1)[1].strip()
+                          if value:
+                              return value
+              return ""
+          url = read_value("NUVIO_SUPABASE_URL")
+          key = read_value("NUVIO_SUPABASE_ANON_KEY")
+          if not url and not key:
+              with files[0].open("a") as out:
+                  out.write("\nNUVIO_SUPABASE_URL=" + os.environ["CLOUD_URL"] + "\n")
+                  out.write("NUVIO_SUPABASE_ANON_KEY=" + os.environ["CLOUD_PUBLISHABLE_KEY"] + "\n")
+                  out.write("AVATAR_PUBLIC_BASE_URL=" + os.environ["CLOUD_URL"] + "/storage/v1/object/public/avatars\n")
+              print("Official public cloud client configuration added")
+          elif not url.startswith("https://") or not key:
+              raise SystemExit("Incomplete backend configuration; supply a matching URL and public key")
+          else:
+              print("Existing backend configuration preserved")
+          PY
+
       - name: Prepare CI signing config
         run: |
           keytool -genkeypair \
@@ -86,12 +118,39 @@ jobs:
           grep -Fq "versionCode='1085'" <<< "$badging"
           test "$(stat -c %s "$apk")" -lt "$(stat -c %s "$apk_dir/app-full-universal-debug.apk")"
           stat -c '%n %s bytes' "$apk"
-          cp "$apk" "$RUNNER_TEMP/nuvio-sidebar-beta6-armeabi-v7a.apk"
+          python3 - "$apk" <<'PYCODE'
+          from pathlib import Path
+          import re
+          import sys
+          from zipfile import ZipFile
+
+          generated = Path("app/build/generated/source/buildConfig")
+          configs = [path for path in generated.rglob("BuildConfig.java") if path.as_posix().endswith("/com/nuvio/tv/BuildConfig.java")]
+          if len(configs) != 1:
+              raise SystemExit("Expected a single generated Nuvio BuildConfig")
+          config = configs[0].read_text()
+          backend = re.search(r'\bString SUPABASE_URL = "(https://[^"]+)";', config)
+          key = re.search(r'\bString SUPABASE_ANON_KEY = "([^"]+)";', config)
+          if not backend or not key:
+              raise SystemExit("Nuvio Cloud sign-in configuration is missing from BuildConfig")
+          values = [backend[1].encode(), key[1].encode()]
+          with ZipFile(sys.argv[1]) as apk:
+              for name in apk.namelist():
+                  if re.fullmatch(r"classes\d*\.dex", name):
+                      dex = apk.read(name)
+                      values = [value for value in values if value not in dex]
+                      if not values:
+                          break
+          if values:
+              raise SystemExit("Nuvio Cloud sign-in configuration is missing from the APK")
+          print("Verified cloud sign-in configuration in the APK")
+          PYCODE
+          cp "$apk" "$RUNNER_TEMP/nuvio-sidebar-beta6-armeabi-v7a-login.apk"
 
       - name: Upload the ARM 32-bit APK
         uses: actions/upload-artifact@v7
         with:
-          path: ${{ runner.temp }}/nuvio-sidebar-beta6-armeabi-v7a.apk
+          path: ${{ runner.temp }}/nuvio-sidebar-beta6-armeabi-v7a-login.apk
           archive: false
           if-no-files-found: error
           retention-days: 7
