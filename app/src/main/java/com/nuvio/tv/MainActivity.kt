@@ -2447,22 +2447,18 @@ private fun ModernSidebarScaffold(
     val surfaceAnimationVisible by remember {
         derivedStateOf { backgroundOpacity > 0.001f || sidebarExpandProgress > 0.001f || pillOpacity > 0.001f }
     }
+    // Share the material across the visible states and their transitions.
     val surfaceVisible = showSidebar && (
         target.isCompact || target == GlassMenuState.Expanded ||
             surfaceAnimationVisible || pendingContentFocusTransfer
         )
-    val hasExpandedWidth by remember { derivedStateOf { sidebarExpandProgress > 0.001f } }
-    // Keep the live backdrop through the expand/collapse animation. The compact
-    // indicator alone uses a tint so scrolling can draw the page directly.
-    val blurMenuSurface = target == GlassMenuState.Expanded || hasExpandedWidth
+    val translucentFallback = modernSidebarBlurEnabled && !supportsModernSidebarBlur
     val gpuMaterialActive = modernSidebarBlurEnabled && supportsModernSidebarBlur && showSidebar && !profilePinVisible &&
-        (blurMenuSurface || pickerAnimating)
+        (surfaceVisible || pickerAnimating)
     val gpuMaterial = rememberSidebarGpuMaterial(
         active = gpuMaterialActive,
         radiusPx = with(density) { (DEFAULT_SIDEBAR_BLUR_RADIUS * glassUnit).dp.toPx() }
     )
-    val menuMaterial = if (gpuMaterialActive && blurMenuSurface) gpuMaterial else null
-    val translucentFallback = modernSidebarBlurEnabled && !supportsModernSidebarBlur
 
     // Keep the content draw modifier instance stable through menu animation frames.
     val contentBackdropModifier = Modifier.sidebarGpuSource(gpuMaterial, gpuMaterialActive)
@@ -2673,8 +2669,8 @@ private fun ModernSidebarScaffold(
                         referenceScale = glassUnit,
                         opacity = materialOpacity,
                         scale = visualScale,
-                        material = menuMaterial,
-                        translucentFallback = translucentFallback || (modernSidebarBlurEnabled && !blurMenuSurface)
+                        material = gpuMaterial,
+                        translucentFallback = translucentFallback
                     )
                     Box(
                         modifier = Modifier.fillMaxSize().clip(glassShape)
