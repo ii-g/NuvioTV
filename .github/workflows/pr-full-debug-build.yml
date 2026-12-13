@@ -1,72 +1,62 @@
-name: Build matched Release APKs for sidebar focus
+name: Compare legacy sidebar exit focus on Android TV
 
 on:
   workflow_dispatch:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
-  group: sidebar-focus-${{ github.ref }}
+  group: sidebar-focus-measure-${{ github.ref }}
   cancel-in-progress: true
 
-env:
-  PUBLISHED_SHA: 2aec00a8e3de71f717c0d75a9d90050e09e92df3
-  DEV_SHA: 8cee08ad935caf27adbca3458669222b8a554ce9
-  # Public Nuvio Cloud client settings, shared with both APKs from build 133.
-  CLOUD_URL: https://api.nuvio.tv
-  CLOUD_PUBLISHABLE_KEY: sb_publishable_1Clq8rlTVACkdcZuqr6_AD__xUUC_EN
-
 jobs:
-  build:
-    runs-on: ubuntu-latest
-    timeout-minutes: 55
+  compare:
+    name: Measure focus in ${{ matrix.role }} Release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        role: [control]
+    env:
+      FOCUS_ROLE: ${{ matrix.role }}
+      FOCUS_APK: focus-release.apk
+      FOCUS_PACKAGE: com.nuvio.tv.ramtest
+
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: "17"
-          cache: gradle
-
-      - name: Prepare both source commits and one test signing key
+      - name: Download the dev control APK already verified in build 133
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          git fetch --no-tags --depth=1 origin "$PUBLISHED_SHA" "$DEV_SHA"
-          git worktree add --detach "$RUNNER_TEMP/published" "$PUBLISHED_SHA"
-          git worktree add --detach "$RUNNER_TEMP/dev" "$DEV_SHA"
-          keytool -genkeypair -keystore "$RUNNER_TEMP/focus-test.jks" -storepass android \
-            -alias androiddebugkey -keypass android -dname "CN=Nuvio Focus Test,O=Android,C=US" \
-            -keyalg RSA -keysize 2048 -validity 10000
-          {
-            echo "NUVIO_RELEASE_STORE_FILE=$RUNNER_TEMP/focus-test.jks"
-            echo "NUVIO_RELEASE_KEY_ALIAS=androiddebugkey"
-            echo "NUVIO_RELEASE_KEY_PASSWORD=android"
-            echo "NUVIO_RELEASE_STORE_PASSWORD=android"
-            echo "CI_USE_DEBUG_SIGNING=false"
-          } >> "$GITHUB_ENV"
+          gh api repos/ii-g/NuvioTV/actions/artifacts/16669562794/zip > "$FOCUS_APK"
+          unzip -tq "$FOCUS_APK"
 
-      - name: Build and verify Release from the published beta.6 commit
-        run: bash .github/scripts/build-sidebar-focus-apk.sh published "$PUBLISHED_SHA"
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
 
-      - name: Upload Release from the published beta.6 commit
-        uses: actions/upload-artifact@v7
+      - name: Record focus before and after one closing tap
+        uses: reactivecircus/android-emulator-runner@v2
         with:
-          path: ${{ runner.temp }}/nuvio-beta6-published-armeabi-v7a-focustest.apk
-          archive: false
-          if-no-files-found: error
-          retention-days: 7
+          api-level: 34
+          target: android-tv
+          arch: x86
+          profile: tv_1080p
+          emulator-options: -no-window -noaudio -no-boot-anim -no-snapshot -feature -Vulkan -gpu swangle -cores 2 -memory 4096
+          disable-animations: false
+          script: python3 -u .github/scripts/sidebar_focus_compare.py
 
-      - name: Build and verify Release from the newer dev commit
-        run: bash .github/scripts/build-sidebar-focus-apk.sh dev "$DEV_SHA"
-
-      - name: Verify that the two APKs have the same signing certificate
-        run: cmp "$RUNNER_TEMP/published.sha256-cert" "$RUNNER_TEMP/dev.sha256-cert"
-
-      - name: Upload Release from the newer dev commit
-        uses: actions/upload-artifact@v7
+      - name: Upload focus samples and snapshots
+        if: always()
+        uses: actions/upload-artifact@v4
         with:
-          path: ${{ runner.temp }}/nuvio-beta6-dev-armeabi-v7a-focustest.apk
-          archive: false
-          if-no-files-found: error
+          name: sidebar-focus-${{ matrix.role }}
+          path: focus-results/
+          if-no-files-found: ignore
           retention-days: 7
