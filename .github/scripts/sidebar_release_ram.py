@@ -35,13 +35,13 @@ def ui() -> ElementTree.Element:
     dump = "/data/local/tmp/sidebar-perf.xml"
     error = None
     for _ in range(4):
-        adb("shell", "rm", "-f", dump)
-        description = adb("shell", "uiautomator", "dump", dump)
         try:
+            adb("shell", "rm", "-f", dump)
+            adb("shell", "timeout", "15", "uiautomator", "dump", dump, timeout=22)
             source = adb("shell", "cat", dump)
             root = ElementTree.fromstring(source)
-        except (RuntimeError, ElementTree.ParseError) as exc:
-            error = f"{description}: {exc}"
+        except (RuntimeError, subprocess.TimeoutExpired, ElementTree.ParseError) as exc:
+            error = str(exc)
             time.sleep(1)
             continue
         if node_with_label(root, "Continue without account") is None:
@@ -102,9 +102,12 @@ def click_label(label: str, offscreen_key: str = "KEYCODE_DPAD_DOWN") -> None:
 
 
 def screenshot(label: str) -> None:
-    with (RESULTS / f"{label}.png").open("wb") as destination:
-        subprocess.run(["adb", "exec-out", "screencap", "-p"], stdout=destination,
-                       check=True, timeout=15)
+    try:
+        with (RESULTS / f"{label}.png").open("wb") as destination:
+            subprocess.run(["adb", "exec-out", "screencap", "-p"], stdout=destination,
+                           check=True, timeout=15)
+    except subprocess.SubprocessError as error:
+        print(f"SCREENSHOT UNAVAILABLE {label}: {error}", flush=True)
 
 
 def launch(package: str) -> int:
@@ -242,6 +245,11 @@ def main() -> None:
     print(f"DEVICE {json.dumps(device)}", flush=True)
     if device["ro.build.version.sdk"] != "34" or device["ro.product.cpu.abi"] != "x86":
         raise RuntimeError("Expected an API 34 x86 TV emulator")
+    device["apk_abi"] = os.environ.get("MEASURE_ABI", "x86")
+    # Allow the TV launcher and package manager to settle after boot.
+    time.sleep(18)
+    adb("shell", "input", "keyevent", "KEYCODE_HOME")
+    adb("shell", "settings", "put", "system", "screen_off_timeout", "2147483647")
 
     rows = []
     failures = []
@@ -259,6 +267,7 @@ def main() -> None:
             print(f"INSTALL {build}: {adb('install', f'{build}.apk', timeout=120)}", flush=True)
             installed = True
             launch(PACKAGE)
+            time.sleep(6)
             dismiss_onboarding()
             for variant, modern, blur in cases:
                 try:
@@ -278,7 +287,10 @@ def main() -> None:
             screenshot(f"{build}-setup-error")
         finally:
             if installed:
-                adb("uninstall", PACKAGE)
+                try:
+                    adb("uninstall", PACKAGE)
+                except (RuntimeError, subprocess.SubprocessError) as error:
+                    failures.append(f"{build} cleanup: {error}")
 
     result = {"device": device, "results": rows, "failures": failures}
     (RESULTS / "summary.json").write_text(json.dumps(result, indent=2), encoding="utf-8")

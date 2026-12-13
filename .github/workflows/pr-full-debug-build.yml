@@ -5,169 +5,42 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: sidebar-release-ram-${{ github.ref }}
   cancel-in-progress: true
 
-env:
-  BASE_SHA: 8cee08ad935caf27adbca3458669222b8a554ce9
-  MENU_SHA: d74b92bbaed318e990a69d056f0c0a1c8ac714dd
-
 jobs:
-  build:
-    name: Build and verify both fullRelease APKs
-    runs-on: ubuntu-latest
-    timeout-minutes: 55
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: "17"
-          cache: gradle
-
-      - name: Prepare both pinned checkouts and one test signing key
-        run: |
-          git fetch --no-tags --depth=2 origin "$MENU_SHA"
-          test "$(git rev-parse "$MENU_SHA^")" = "$BASE_SHA"
-          git worktree add --detach "$RUNNER_TEMP/base" "$BASE_SHA"
-          git worktree add --detach "$RUNNER_TEMP/menu" "$MENU_SHA"
-
-          keytool -genkeypair -keystore "$RUNNER_TEMP/ram-test.jks" -storepass android \
-            -alias androiddebugkey -keypass android -dname "CN=Nuvio RAM Test,O=Android,C=US" \
-            -keyalg RSA -keysize 2048 -validity 10000
-          {
-            echo "NUVIO_RELEASE_STORE_FILE=$RUNNER_TEMP/ram-test.jks"
-            echo "NUVIO_RELEASE_KEY_ALIAS=androiddebugkey"
-            echo "NUVIO_RELEASE_KEY_PASSWORD=android"
-            echo "NUVIO_RELEASE_STORE_PASSWORD=android"
-            echo "CI_USE_DEBUG_SIGNING=false"
-          } >> "$GITHUB_ENV"
-
-      - name: Assemble both builds with identical Release settings
-        env:
-          # Public client configuration from NuvioMedia/self-host.
-          CLOUD_URL: https://api.nuvio.tv
-          CLOUD_PUBLISHABLE_KEY: sb_publishable_1Clq8rlTVACkdcZuqr6_AD__xUUC_EN
-        run: |
-          mkdir -p "$RUNNER_TEMP/tv-apks" "$RUNNER_TEMP/emulator-apks"
-          for build in base menu; do
-            checkout="$RUNNER_TEMP/$build"
-            python3 - "$checkout" <<'PY'
-          import os
-          from pathlib import Path
-          import sys
-
-          checkout = Path(sys.argv[1])
-          gradle = checkout / "app/build.gradle.kts"
-          content = gradle.read_text()
-          # Same test package on both builds, so they can replace each other on a TV.
-          changes = {
-              "        release {\n            isMinifyEnabled = true":
-                  '        release {\n            applicationIdSuffix = ".ramtest"\n            isMinifyEnabled = true',
-              'include("armeabi-v7a", "arm64-v8a", "x86", "x86_64")': 'include("armeabi-v7a", "x86")',
-              "isUniversalApk = true": "isUniversalApk = false",
-          }
-          for old, new in changes.items():
-              if content.count(old) != 1:
-                  raise SystemExit(f"Expected one matching Release setting: {old}")
-              content = content.replace(old, new)
-          gradle.write_text(content)
-          (checkout / "local.properties").write_text(
-              f'NUVIO_SUPABASE_URL={os.environ["CLOUD_URL"]}\n'
-              f'NUVIO_SUPABASE_ANON_KEY={os.environ["CLOUD_PUBLISHABLE_KEY"]}\n'
-          )
-          PY
-            echo "::group::Build Release $build"
-            (
-              cd "$checkout"
-              python3 native/usenet/scripts/fetch_prebuilts.py
-              python3 native/usenet/scripts/check_prebuilts.py
-              ./gradlew :app:assembleFullRelease --build-cache --stacktrace
-            )
-            echo "::endgroup::"
-            output="$checkout/app/build/outputs/apk/full/release"
-            cp "$output/app-full-armeabi-v7a-release.apk" \
-              "$RUNNER_TEMP/tv-apks/nuvio-beta6-$build-armeabi-v7a-release-ramtest.apk"
-            cp "$output/app-full-x86-release.apk" "$RUNNER_TEMP/emulator-apks/$build.apk"
-          done
-
-      - name: Upload original ARM 32-bit APK
-        uses: actions/upload-artifact@v7
-        with:
-          path: ${{ runner.temp }}/tv-apks/nuvio-beta6-base-armeabi-v7a-release-ramtest.apk
-          archive: false
-          if-no-files-found: error
-          retention-days: 7
-
-      - name: Upload sidebar ARM 32-bit APK
-        uses: actions/upload-artifact@v7
-        with:
-          path: ${{ runner.temp }}/tv-apks/nuvio-beta6-menu-armeabi-v7a-release-ramtest.apk
-          archive: false
-          if-no-files-found: error
-          retention-days: 7
-
-      - name: Upload matching x86 emulator builds
-        uses: actions/upload-artifact@v4
-        with:
-          name: sidebar-release-ram-x86
-          path: ${{ runner.temp }}/emulator-apks/*.apk
-          if-no-files-found: error
-          retention-days: 7
-
-      - name: Check APK ABI, version and shared signing certificate
-        run: |
-          apksigner=$(find "$ANDROID_HOME/build-tools" -maxdepth 2 -type f -name apksigner | sort -V | tail -n 1)
-          echo "Inspecting APKs with $apksigner"
-          signer=''
-          for build in base menu; do
-            for abi in armeabi-v7a x86; do
-              if [[ "$abi" == armeabi-v7a ]]; then
-                apk="$RUNNER_TEMP/tv-apks/nuvio-beta6-$build-$abi-release-ramtest.apk"
-              else
-                apk="$RUNNER_TEMP/emulator-apks/$build.apk"
-              fi
-              native_abis=$(unzip -Z1 "$apk" | awk -F/ '$1 == "lib" && $NF ~ /\.so$/ {print $2}' | sort -u)
-              echo "$(basename "$apk"): native ABIs $native_abis"
-              test "$native_abis" = "$abi"
-              badging=$("${apksigner%/*}/aapt" dump badging "$apk")
-              package=$(sed -n '/^package: /p' <<< "$badging")
-              echo "$package"
-              grep -Fq "name='com.nuvio.tv.ramtest'" <<< "$package"
-              grep -Fq "versionCode='1085'" <<< "$package"
-              grep -Fq "versionName='1.2.0-beta.6'" <<< "$package"
-              if grep -q '^application-debuggable' <<< "$badging"; then
-                echo "Unexpected debuggable APK: $apk" >&2
-                exit 1
-              fi
-              signing=$("$apksigner" verify --min-sdk-version 29 --max-sdk-version 34 --print-certs "$apk")
-              certificate=$(awk '/certificate SHA-256 digest:/ {print $NF; exit}' <<< "$signing")
-              if [[ ! "$certificate" =~ ^[0-9a-fA-F]{64}$ ]]; then
-                printf '%s\n' "$signing" >&2
-                echo "Unable to read signing certificate from $apk" >&2
-                exit 1
-              fi
-              echo "Signing certificate SHA-256: $certificate"
-              if [[ -z "$signer" ]]; then signer="$certificate"; fi
-              test "$certificate" = "$signer"
-              stat -c '%n %s bytes' "$apk"
-            done
-          done
-
   measure:
-    name: Compare PSS on Android TV 14
-    needs: build
+    name: Compare PSS on Android TV 14 (${{ matrix.abi }})
+    strategy:
+      fail-fast: false
+      matrix:
+        abi: [x86, armeabi-v7a]
+    env:
+      MEASURE_ABI: ${{ matrix.abi }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
 
       - uses: actions/download-artifact@v4
+        if: matrix.abi == 'x86'
         with:
           name: sidebar-release-ram-x86
+          github-token: ${{ github.token }}
+          run-id: 49096346447
+
+      - name: Download the verified ARM APKs from build 133
+        if: matrix.abi == 'armeabi-v7a'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api repos/ii-g/NuvioTV/actions/artifacts/16669562794/zip > base.apk
+          gh api repos/ii-g/NuvioTV/actions/artifacts/16669922162/zip > menu.apk
+          unzip -tq base.apk
+          unzip -tq menu.apk
 
       - name: Enable KVM
         run: |
@@ -182,7 +55,7 @@ jobs:
           target: android-tv
           arch: x86
           profile: tv_1080p
-          emulator-options: -no-window -noaudio -no-boot-anim -gpu swiftshader_indirect -cores 2 -memory 3072
+          emulator-options: -no-window -noaudio -no-boot-anim -no-snapshot -feature -Vulkan -gpu swiftshader_indirect -cores 2 -memory 3072
           disable-animations: false
           script: python3 -u .github/scripts/sidebar_release_ram.py
 
@@ -190,7 +63,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: sidebar-release-ram-results
+          name: sidebar-release-ram-results-${{ matrix.abi }}
           path: perf-results/
           if-no-files-found: ignore
           retention-days: 7
