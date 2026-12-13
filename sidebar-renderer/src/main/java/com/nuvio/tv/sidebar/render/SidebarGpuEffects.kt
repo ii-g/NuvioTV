@@ -17,11 +17,11 @@ internal object SidebarGpuEffects {
     // whose spatial output is covered by the existing quadrant tests.
     fun positionStableBlur(): RenderEffect = platformBlur().asComposeRenderEffect()
 
-    fun separateReferenceAxes(size: IntSize): Pair<RenderEffect, RenderEffect>? {
+    fun separateBlurAxes(size: IntSize): Pair<RenderEffect, RenderEffect>? {
         if (Build.VERSION.SDK_INT < 33) return null
         return runCatching {
             Api33.axis(size, true).asComposeRenderEffect() to Api33.axis(size, false).asComposeRenderEffect()
-        }.onFailure { android.util.Log.w("NuvioSidebarGPU", "Reference axes unsupported; using platform blur", it) }.getOrNull()
+        }.onFailure { android.util.Log.w("NuvioSidebarGPU", "Separate blur axes unsupported; using platform blur", it) }.getOrNull()
     }
 
     private fun platformBlur(): NativeEffect = NativeEffect.createBlurEffect(
@@ -29,7 +29,7 @@ internal object SidebarGpuEffects {
 
     fun material(): RenderEffect {
         val native = if (Build.VERSION.SDK_INT >= 33) {
-            runCatching { referenceMaterial() }.getOrElse {
+            runCatching { shaderMaterial() }.getOrElse {
                 android.util.Log.w("NuvioSidebarGPU", "Custom material unsupported; using color matrix", it)
                 platformMaterial()
             }
@@ -41,10 +41,7 @@ internal object SidebarGpuEffects {
         NativeEffect.createColorFilterEffect(ColorMatrixColorFilter(SidebarMaterialMath.colorMatrix()))
 
     @RequiresApi(33)
-    internal fun referenceBlur(size: IntSize): NativeEffect = Api33.blur(size)
-
-    @RequiresApi(33)
-    internal fun referenceMaterial(): NativeEffect = Api33.material()
+    internal fun shaderMaterial(): NativeEffect = Api33.material()
 
     @RequiresApi(33)
     private object Api33 {
@@ -69,9 +66,6 @@ internal object SidebarGpuEffects {
             shader.setFloatUniform("bounds", size.width.toFloat(), size.height.toFloat())
             return NativeEffect.createRuntimeShaderEffect(shader, "src")
         }
-
-        fun blur(size: IntSize): NativeEffect =
-            NativeEffect.createChainEffect(axis(size, false), axis(size, true))
 
         fun material(): NativeEffect {
             val shader = RuntimeShader("""

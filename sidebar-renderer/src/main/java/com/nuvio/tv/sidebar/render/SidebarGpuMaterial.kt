@@ -59,7 +59,7 @@ class SidebarGpuMaterial internal constructor(
     private var failed = false
 
     @get:VisibleForTesting
-    var usesSeparateReferenceAxes = false
+    var usesSeparateBlurAxes = false
         private set
 
     @get:VisibleForTesting
@@ -123,8 +123,8 @@ class SidebarGpuMaterial internal constructor(
             inputSize = outputSize
         }
 
-        val axes = SidebarGpuEffects.separateReferenceAxes(inputSize)
-        usesSeparateReferenceAxes = axes != null
+        val axes = SidebarGpuEffects.separateBlurAxes(inputSize)
+        usesSeparateBlurAxes = axes != null
         if (axes != null) {
             // Separate layer passes avoid a chained runtime shader on the same RenderNode.
             recordEffectLayer(horizontalBlurLayer, input, inputSize, axes.first)

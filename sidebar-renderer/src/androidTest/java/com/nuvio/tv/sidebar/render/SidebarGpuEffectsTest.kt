@@ -12,7 +12,7 @@ class SidebarGpuEffectsTest {
     @Test
     @SdkSuppress(minSdkVersion = 33)
     fun customShadersCompileWithoutPlatformFallback() {
-        assertNotNull(SidebarGpuEffects.referenceBlur(IntSize(49, 28)))
-        assertNotNull(SidebarGpuEffects.referenceMaterial())
+        assertNotNull(SidebarGpuEffects.separateBlurAxes(IntSize(49, 28)))
+        assertNotNull(SidebarGpuEffects.shaderMaterial())
     }
 }

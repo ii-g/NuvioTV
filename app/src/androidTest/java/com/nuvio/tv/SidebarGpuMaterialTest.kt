@@ -227,12 +227,12 @@ class SidebarGpuMaterialTest {
         }
     }
 
-    @Test fun referenceGeometryFitsBothPillAndExpandedEndpoints() {
-        assertEquals(180f, sidebarReferenceWidth(0f, 1f, 180f), .001f)
-        assertEquals(269f, sidebarReferenceWidth(.5f, .5f, 180f), .001f)
-        assertEquals(358f, sidebarReferenceWidth(1f, 0f, 180f), .001f)
-        assertEquals(250f, sidebarReferenceWidth(0f, 0f, 180f), .001f)
-        assertEquals(440f, sidebarReferenceWidth(0f, 1f, 440f), .001f)
+    @Test fun surfaceWidthTracksCompactAndExpandedStates() {
+        assertEquals(180f, sidebarSurfaceWidth(0f, 1f, 180f), .001f)
+        assertEquals(269f, sidebarSurfaceWidth(.5f, .5f, 180f), .001f)
+        assertEquals(358f, sidebarSurfaceWidth(1f, 0f, 180f), .001f)
+        assertEquals(250f, sidebarSurfaceWidth(0f, 0f, 180f), .001f)
+        assertEquals(440f, sidebarSurfaceWidth(0f, 1f, 440f), .001f)
         assertEquals(384f, sidebarProfileGridWidth(4), .001f)
         assertEquals(470f, sidebarProfileGridHeight(4), .001f)
         assertEquals(688f, sidebarProfileGridHeight(6), .001f)
@@ -709,7 +709,7 @@ class SidebarGpuMaterialTest {
         }
         val red = sample()
         if (Build.VERSION.SDK_INT >= 33) {
-            compose.runOnIdle { assertTrue("API 33 must exercise the separate blur axes, not silently pass with the platform fallback", engine?.usesSeparateReferenceAxes == true) }
+            compose.runOnIdle { assertTrue("API 33 must exercise the separate blur axes, not silently pass with the platform fallback", engine?.usesSeparateBlurAxes == true) }
         }
         assertTrue("Top left must be red: $red", red.red > 0.4f && red.red > red.green && red.red > red.blue)
         compose.runOnIdle { moveRight.value = true }

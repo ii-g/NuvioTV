@@ -17,23 +17,14 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.expandHorizontally
-import androidx.compose.animation.shrinkHorizontally
-import androidx.compose.animation.core.FastOutLinearInEasing
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearOutSlowInEasing
-import androidx.compose.animation.core.animateDp
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.keyframes
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.updateTransition
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -51,11 +42,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CalendarMonth
@@ -112,7 +99,6 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -135,11 +121,8 @@ import com.nuvio.tv.ui.components.shouldShowStartupSplash
 import com.nuvio.tv.ui.components.startupDestinationForRoute
 import com.nuvio.tv.core.runtime.PluginRuntimeHooks
 import androidx.compose.ui.unit.Density
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.core.content.res.use
-import androidx.core.os.ConfigurationCompat
 import androidx.core.splashscreen.R as SplashR
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -222,11 +205,8 @@ import com.nuvio.tv.data.local.ProfileLockStateDataStore
 import com.nuvio.tv.ui.theme.NuvioComponents
 import com.nuvio.tv.ui.theme.NuvioLayout
 import com.nuvio.tv.ui.theme.NuvioMotion
-import com.nuvio.tv.ui.theme.NuvioPrimitives
-import com.nuvio.tv.ui.theme.NuvioRadii
 import com.nuvio.tv.ui.theme.NuvioStrokes
 import com.nuvio.tv.ui.theme.NuvioTheme
-import com.nuvio.tv.ui.theme.ThemeColors
 import com.nuvio.tv.ui.theme.accentBrush
 import com.nuvio.tv.ui.theme.brandWordmarkResource
 import com.nuvio.tv.ui.util.LocalFastHorizontalNavigationEnabled
@@ -236,10 +216,6 @@ import com.nuvio.tv.ui.util.rememberRawSvgPainter
 import com.nuvio.tv.updater.UpdateViewModel
 import com.nuvio.tv.updater.ui.UpdateBannerHost
 import dagger.hilt.android.AndroidEntryPoint
-import dev.chrisbanes.haze.HazeState
-import dev.chrisbanes.haze.HazeInputScale
-import dev.chrisbanes.haze.hazeEffect
-import dev.chrisbanes.haze.hazeSource
 import java.util.Locale
 import javax.inject.Inject
 import kotlinx.coroutines.delay
@@ -2219,17 +2195,16 @@ private enum class GlassMenuState {
     val isCompact: Boolean get() = this == Pill || this == Circle
 }
 
-// Reference uses one spring with mass=1 for the morph channels.
-// Compose is a different integrator: retain the experimental 2x time
-// scale until measured against a device recording of the reference.
-internal fun sidebarReferenceSpring(damping: Float, stiffness: Float, visibilityThreshold: Float) =
+// Convert damping to a ratio for a unit-mass spring. Quadrupling stiffness
+// doubles the response speed while preserving the damping ratio.
+private fun sidebarMorphSpring(damping: Float, stiffness: Float, visibilityThreshold: Float) =
     spring<Float>(
         dampingRatio = damping / (2f * kotlin.math.sqrt(stiffness)),
         stiffness = stiffness * 4f,
         visibilityThreshold = visibilityThreshold
     )
 
-internal fun sidebarReferenceWidth(expand: Float, pillOpacity: Float, pillWidth: Float): Float {
+internal fun sidebarSurfaceWidth(expand: Float, pillOpacity: Float, pillWidth: Float): Float {
     val p = expand.coerceIn(0f, 1f)
     val startWidth = if (pillOpacity > 0f) pillWidth else 250f
     return startWidth + (358f - startWidth) * p
@@ -2439,25 +2414,25 @@ private fun ModernSidebarScaffold(
     val compactItem = if (profileGridAnimationActive) profilePillItem else selectedDrawerItem
     val maxCompactWidth = (configuration.screenWidthDp / glassUnit - 118f).coerceAtLeast(89f)
     val compactWidth = sidebarCompactWidth(compactItem.label, glassUnit, compactItem.route == profilePillItem.route).coerceAtMost(maxCompactWidth)
-    val transition = updateTransition(targetState = target, label = "referenceGlassMorph")
+    val transition = updateTransition(targetState = target, label = "sidebarMorph")
     val sidebarExpandProgress by transition.animateFloat(
-        transitionSpec = { sidebarReferenceSpring(25f, 185f, .005f) },
+        transitionSpec = { sidebarMorphSpring(25f, 185f, .005f) },
         label = "expand"
     ) { if (it == GlassMenuState.Expanded) 1f else 0f }
     val pillOpacity by transition.animateFloat(
-        transitionSpec = { sidebarReferenceSpring(25f, 185f, .005f) },
+        transitionSpec = { sidebarMorphSpring(25f, 185f, .005f) },
         label = "pillOpacity"
     ) { if (it.isCompact) 1f else 0f }
     val backgroundOpacity by transition.animateFloat(
-        transitionSpec = { sidebarReferenceSpring(25f, 185f, .005f) },
+        transitionSpec = { sidebarMorphSpring(25f, 185f, .005f) },
         label = "background"
     ) { if (it.isCompact || it == GlassMenuState.Expanded) 1f else 0f }
     val pillScaleProgress by transition.animateFloat(
-        transitionSpec = { sidebarReferenceSpring(25f, 185f, .005f) },
+        transitionSpec = { sidebarMorphSpring(25f, 185f, .005f) },
         label = "pillScale"
     ) { if (it == GlassMenuState.Hidden) 0f else 1f }
     val circleProgress by transition.animateFloat(
-        transitionSpec = { sidebarReferenceSpring(25f, 185f, .005f) },
+        transitionSpec = { sidebarMorphSpring(25f, 185f, .005f) },
         label = "compactCircle"
     ) { if (it == GlassMenuState.Circle) 1f else 0f }
     // The compact title has an additional independent ease-out envelope.
@@ -2472,18 +2447,22 @@ private fun ModernSidebarScaffold(
     val surfaceAnimationVisible by remember {
         derivedStateOf { backgroundOpacity > 0.001f || sidebarExpandProgress > 0.001f || pillOpacity > 0.001f }
     }
-    // Share the material across the visible states and their transitions.
     val surfaceVisible = showSidebar && (
         target.isCompact || target == GlassMenuState.Expanded ||
             surfaceAnimationVisible || pendingContentFocusTransfer
         )
-    val translucentFallback = modernSidebarBlurEnabled && !supportsModernSidebarBlur
+    val hasExpandedWidth by remember { derivedStateOf { sidebarExpandProgress > 0.001f } }
+    // Keep the live backdrop through the expand/collapse animation. The compact
+    // indicator alone uses a tint so scrolling can draw the page directly.
+    val blurMenuSurface = target == GlassMenuState.Expanded || hasExpandedWidth
     val gpuMaterialActive = modernSidebarBlurEnabled && supportsModernSidebarBlur && showSidebar && !profilePinVisible &&
-        (surfaceVisible || pickerAnimating)
+        (blurMenuSurface || pickerAnimating)
     val gpuMaterial = rememberSidebarGpuMaterial(
         active = gpuMaterialActive,
         radiusPx = with(density) { (DEFAULT_SIDEBAR_BLUR_RADIUS * glassUnit).dp.toPx() }
     )
+    val menuMaterial = if (gpuMaterialActive && blurMenuSurface) gpuMaterial else null
+    val translucentFallback = modernSidebarBlurEnabled && !supportsModernSidebarBlur
 
     // Keep the content draw modifier instance stable through menu animation frames.
     val contentBackdropModifier = Modifier.sidebarGpuSource(gpuMaterial, gpuMaterialActive)
@@ -2665,7 +2644,7 @@ private fun ModernSidebarScaffold(
             val insetUnits = SIDEBAR_PILL_INSET - 24f * progress
             val inset = (insetUnits * glassUnit).dp
             val indicatorWidth = sidebarCompactIndicatorWidth(compactWidth, circleProgress)
-            val glassWidth = (sidebarReferenceWidth(progress, compactOpacity, indicatorWidth) * glassUnit).dp
+            val glassWidth = (sidebarSurfaceWidth(progress, compactOpacity, indicatorWidth) * glassUnit).dp
             val glassHeight = ((SIDEBAR_COMPACT_HEIGHT + (expandedHeight - SIDEBAR_COMPACT_HEIGHT) * progress) * glassUnit).dp
             val glassShape = RoundedCornerShape(((SIDEBAR_COMPACT_HEIGHT / 2f + 22f * progress) * glassUnit).dp)
             val listOffset = 35f - insetUnits
@@ -2694,8 +2673,8 @@ private fun ModernSidebarScaffold(
                         referenceScale = glassUnit,
                         opacity = materialOpacity,
                         scale = visualScale,
-                        material = gpuMaterial,
-                        translucentFallback = translucentFallback
+                        material = menuMaterial,
+                        translucentFallback = translucentFallback || (modernSidebarBlurEnabled && !blurMenuSurface)
                     )
                     Box(
                         modifier = Modifier.fillMaxSize().clip(glassShape)
