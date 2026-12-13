@@ -1121,7 +1121,7 @@
     <string name="layout_hide_calendar">Ẩn Lịch</string>
     <string name="layout_hide_calendar_sub">Xóa Lịch khỏi thanh bên.</string>
     <string name="layout_hide_floating_pill">Ẩn thanh điều hướng nổi</string>
-    <string name="layout_hide_floating_pill_sub">Ẩn chỉ báo điều hướng nổi trên màn hình chính.</string>
+    <string name="layout_hide_floating_pill_sub">Ẩn chỉ báo điều hướng nổi.</string>
     <string name="layout_modern_sidebar">Thanh bên hiện đại</string>
     <string name="layout_modern_sidebar_sub">Bật thanh điều hướng nổi.</string>
     <string name="layout_modern_sidebar_blur">Làm mờ Thanh bên Hiện đại</string>

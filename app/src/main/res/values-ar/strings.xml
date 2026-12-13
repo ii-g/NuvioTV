@@ -976,7 +976,7 @@
     <string name="layout_hide_calendar_sub">إزالة التقويم من الشريط الجانبي.</string>
     <string name="layout_hide_calendar">إخفاء التقويم</string>
     <string name="layout_hide_floating_pill">إخفاء مؤشر التنقل العائم</string>
-    <string name="layout_hide_floating_pill_sub">إخفاء مؤشر التنقل العائم على الشاشة الرئيسية.</string>
+    <string name="layout_hide_floating_pill_sub">إخفاء مؤشر التنقل العائم.</string>
     <string name="layout_modern_sidebar">شريط جانبي حديث</string>
     <string name="layout_modern_sidebar_sub">تفعيل التنقل عبر شريط جانبي عائم.</string>
     <string name="layout_modern_sidebar_blur">تمويه الشريط الجانبي الحديث</string>
@@ -3665,4 +3665,5 @@
     <string name="web_stream_badge_imported">استُورد رابط الشارة.</string>
     <string name="web_stream_badge_importing">جارٍ الاستيراد\u2026</string>
     <string name="web_stream_badge_load_error">تعذر تحميل إعدادات شارات البث</string>
+    <string name="sidebar_switch_profile">تبديل ملف التعريف</string>
 </resources>

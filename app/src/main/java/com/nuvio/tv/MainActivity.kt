@@ -1,5 +1,9 @@
 package com.nuvio.tv
 
+import com.nuvio.tv.sidebar.render.DEFAULT_SIDEBAR_BLUR_RADIUS
+import com.nuvio.tv.sidebar.render.rememberSidebarGpuMaterial
+import com.nuvio.tv.sidebar.render.sidebarGpuSource
+import com.nuvio.tv.sidebar.render.supportsModernSidebarBlur
 import com.nuvio.tv.ui.util.isRtlLayout
 import android.content.Context
 import android.content.Intent
@@ -26,6 +30,7 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.keyframes
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.updateTransition
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
@@ -46,6 +51,9 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -53,8 +61,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.runtime.Composable
+import androidx.compose.foundation.layout.requiredWidth
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -77,6 +89,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.foundation.focusGroup
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -95,6 +108,7 @@ import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalView
@@ -202,6 +216,9 @@ import com.nuvio.tv.ui.membership.LocalMemberAccess
 import com.nuvio.tv.ui.screens.account.AuthQrSignInScreen
 import com.nuvio.tv.ui.screens.addon.EssentialAddonSetupScreen
 import com.nuvio.tv.ui.screens.profile.ProfileSelectionScreen
+import com.nuvio.tv.ui.screens.profile.SidebarProfilePinEntry
+import com.nuvio.tv.domain.model.UserProfile
+import com.nuvio.tv.data.local.ProfileLockStateDataStore
 import com.nuvio.tv.ui.theme.NuvioComponents
 import com.nuvio.tv.ui.theme.NuvioLayout
 import com.nuvio.tv.ui.theme.NuvioMotion
@@ -226,6 +243,12 @@ import dev.chrisbanes.haze.hazeSource
 import java.util.Locale
 import javax.inject.Inject
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -238,6 +261,39 @@ val LocalSidebarExpanded = compositionLocalOf { false }
 val LocalRootContentInset = compositionLocalOf { 0.dp }
 val LocalContentFocusRequester = compositionLocalOf { FocusRequester.Default }
 
+internal class SidebarProfileBackGesture {
+    private var downTime: Long? = null
+
+    fun consume(event: KeyEvent, action: (() -> Unit)?): Boolean {
+        if (event.keyCode != KeyEvent.KEYCODE_BACK) return false
+        if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+            downTime = if (action != null) event.downTime else null
+        }
+        if (downTime != event.downTime) return false
+        if (event.action == KeyEvent.ACTION_UP) {
+            downTime = null
+            if (!event.isCanceled) action?.invoke()
+        }
+        return true
+    }
+}
+
+internal class SidebarCloseKeyGuard {
+    private var keyCode = -1
+    private var downTime = -1L
+    fun arm(event: KeyEvent) { keyCode = event.keyCode; downTime = event.downTime }
+    fun consume(event: KeyEvent): Boolean {
+        if (event.keyCode != keyCode) return false
+        if (event.downTime != downTime) {
+            keyCode = -1
+            return false
+        }
+        if (event.action == KeyEvent.ACTION_UP) keyCode = -1
+        return true
+    }
+}
+
+
 data class SplashBackground(
     val profileColorHex: String? = null,
     val backgroundUrl: String? = null,
@@ -247,8 +303,8 @@ data class SplashBackground(
 )
 val LocalSplashBackground = compositionLocalOf { SplashBackground() }
 
-private const val SIDEBAR_AUTO_COLLAPSE_DELAY_MS = 3_000L
 private const val SIDEBAR_FOCUS_RECOVERY_ATTEMPTS = 15
+private const val SIDEBAR_PROFILE_REQUEST_TIMEOUT_MS = 10_000L
 
 private const val MAX_SUPPORTED_FONT_SCALE = 1.15f
 
@@ -315,6 +371,9 @@ open class MainActivity : ComponentActivity() {
     lateinit var profileSyncService: ProfileSyncService
 
     @Inject
+    lateinit var sidebarProfileLocks: ProfileLockStateDataStore
+
+    @Inject
     lateinit var profileManager: ProfileManager
 
     @Inject
@@ -365,6 +424,7 @@ open class MainActivity : ComponentActivity() {
     private val pendingLaunchIntent = MutableStateFlow<Intent?>(null)
 
     private lateinit var jankStats: JankStats
+    private val sidebarPerf = SidebarFrameDiagnostics()
 
     /** Activity-level launcher for external video players. Survives all navigation changes. */
     private val externalPlayerLauncher = registerForActivityResult(
@@ -406,6 +466,7 @@ open class MainActivity : ComponentActivity() {
         val splashScreen = installSplashScreen()
         super.onCreate(savedInstanceState)
         isFirstResumeAfterCreate = true
+        sidebarPerf.mark("activity_create")
         window?.setBackgroundDrawable(ColorDrawable(android.graphics.Color.TRANSPARENT))
 
         // Wire the Activity-level launcher to the tracker
@@ -968,8 +1029,7 @@ open class MainActivity : ComponentActivity() {
                     } else {
                     val sidebarCollapsed = mainUiPrefs.sidebarCollapsed
                     val modernSidebarEnabled = mainUiPrefs.modernSidebarEnabled
-                    val modernSidebarBlurEnabled =
-                        mainUiPrefs.modernSidebarBlurPref && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S
+                    val modernSidebarBlurEnabled = mainUiPrefs.modernSidebarBlurPref
                     val hideBuiltInHeadersForFloatingPill = modernSidebarEnabled && !sidebarCollapsed
 
                     val startDestination = when {
@@ -1157,11 +1217,13 @@ open class MainActivity : ComponentActivity() {
                     }
 
                     val view = LocalView.current
-                    LaunchedEffect(currentRoute) {
+                    LaunchedEffect(currentRoute, modernSidebarEnabled, hideBuiltInHeadersForFloatingPill) {
                         val holder = PerformanceMetricsState.getHolderForHierarchy(view)
-                        if (currentRoute != null) {
-                            holder.state?.putState("Screen", currentRoute)
-                        }
+                        if (currentRoute != null) holder.state?.putState("Screen", currentRoute)
+                        holder.state?.putState("SidebarMode", if (modernSidebarEnabled) "modern" else "legacy")
+                        holder.state?.putState("BuiltInHeaders", if (hideBuiltInHeadersForFloatingPill) "hidden" else "visible")
+                        sidebarPerf.mark("route=" + (currentRoute?.substringBefore('/')?.substringBefore('?') ?: "initial") +
+                            " mode=" + if (modernSidebarEnabled) "modern" else "legacy")
                     }
 
                     LaunchedEffect(discoverLocation, currentRoute) {
@@ -1320,6 +1382,88 @@ open class MainActivity : ComponentActivity() {
                             focusedSplashTheme = null
                             hasSelectedProfileThisSession = false
                         }
+                        var inlineSwitchBusy by remember { mutableStateOf(false) }
+                        var inlineProfileSwitchId by remember { mutableStateOf<Int?>(null) }
+                        var inlineProfileSwitchJob by remember { mutableStateOf<Job?>(null) }
+                        var inlinePinTarget by remember { mutableStateOf<UserProfile?>(null) }
+                        var inlinePinError by remember { mutableStateOf<String?>(null) }
+                        fun cancelInlineProfileCheck() {
+                            if (!inlineSwitchBusy && inlineProfileSwitchId != null) inlineProfileSwitchJob?.cancel()
+                        }
+                        DisposableEffect(modernSidebarEnabled, currentRoute) {
+                            onDispose { cancelInlineProfileCheck() }
+                        }
+                        val inlineProfiles = remember(profiles, avatarCatalog) {
+                            profiles.map { profile ->
+                                SidebarProfileChoice(
+                                    profile.id, profile.name, profile.avatarColorHex,
+                                    profile.avatarUrl?.takeIf { it.isNotBlank() }
+                                        ?: profile.avatarId?.let { avatarRepository.getAvatarImageUrl(it, avatarCatalog) }
+                                )
+                            }
+                        }
+                        val finishInlineSwitch: suspend (Int) -> Unit = { id ->
+                            check(profileManager.profiles.value.any { it.id == id })
+                            profileManager.setActiveProfile(id)
+                            checkNotNull(withTimeoutOrNull(SIDEBAR_PROFILE_REQUEST_TIMEOUT_MS) {
+                                profileManager.activeProfileId.first { it == id }
+                            }) { "Timed out waiting for the active profile" }
+                            startupSession++
+                            profileSwitchedManually = true
+                            splashTriggered = false
+                            focusedSplashColor = null
+                            focusedSplashBgUrl = null
+                            focusedSplashCacheKey = null
+                            focusedSplashTheme = null
+                            hasSelectedProfileThisSession = true
+                            if (authManager.authState.value is AuthState.FullAccount) {
+                                startupSyncService.requestSyncNow()
+                            }
+                        }
+                        val onInlineProfileChoose: (Int) -> Unit = { id ->
+                            if (!inlineSwitchBusy && inlineProfileSwitchId == null && inlinePinTarget == null && id != activeProfileId) {
+                                inlineProfileSwitchId = id
+                                inlineProfileSwitchJob = lifecycleScope.launch(start = CoroutineStart.LAZY) {
+                                    try {
+                                        val requested = profileManager.profiles.value.firstOrNull { it.id == id }
+                                            ?: error("Profile no longer exists")
+                                        val account = authManager.authState.value
+                                        val lockStates = checkNotNull(withTimeoutOrNull(SIDEBAR_PROFILE_REQUEST_TIMEOUT_MS) {
+                                            // Refresh before selection; a failed check must never unlock a profile.
+                                            if (account is AuthState.FullAccount) {
+                                                profileSyncService.pullProfileLockStates().getOrThrow()
+                                            } else {
+                                                sidebarProfileLocks.pinEnabled.first()
+                                            }
+                                        }) { "Timed out checking profile locks" }
+                                        check(authManager.authState.value == account)
+                                        if (account is AuthState.FullAccount) {
+                                            sidebarProfileLocks.replaceAll(lockStates)
+                                            profilePinStates = lockStates
+                                        }
+                                        ensureActive()
+                                        check(authManager.authState.value == account)
+                                        if (lockStates[id] == true) {
+                                            inlinePinError = null
+                                            inlinePinTarget = requested
+                                        } else {
+                                            inlineSwitchBusy = true
+                                            finishInlineSwitch(id)
+                                        }
+                                    } catch (cancel: CancellationException) {
+                                        throw cancel
+                                    } catch (error: Exception) {
+                                        Log.w("MainActivity", "Inline profile switch failed", error)
+                                        Toast.makeText(context, R.string.account_error_generic_retry, Toast.LENGTH_SHORT).show()
+                                    } finally {
+                                        inlineProfileSwitchId = null
+                                        inlineProfileSwitchJob = null
+                                        inlineSwitchBusy = false
+                                    }
+                                }
+                                inlineProfileSwitchJob?.start()
+                            }
+                        }
                         Box(modifier = Modifier.fillMaxSize()) {
                             CompositionLocalProvider(LocalNavViewModelStoreOwner provides navViewModelStoreOwner) {
                                 if (modernSidebarEnabled) {
@@ -1329,7 +1473,9 @@ open class MainActivity : ComponentActivity() {
                                         startDestination = startDestination,
                                         currentRoute = currentRoute,
                                         rootRoutes = rootRoutes,
-                                        drawerItems = drawerItems,
+                                        drawerItems = remember(drawerItems) {
+                                            drawerItems.sortedBy { if (it.route == Screen.Search.route) 0 else 1 }
+                                        },
                                         selectedDrawerRoute = selectedDrawerRoute,
                                         selectedDrawerItem = selectedDrawerItem,
                                         sidebarCollapsed = sidebarCollapsed,
@@ -1338,8 +1484,19 @@ open class MainActivity : ComponentActivity() {
                                         activeProfileName = activeProfile?.name ?: "",
                                         activeProfileColorHex = activeProfile?.avatarColorHex ?: "#1E88E5",
                                         activeProfileAvatarImageUrl = activeProfileAvatarImageUrl,
-                                        showProfileSelector = profiles.size > 1,
-                                        onSwitchProfile = handleSwitchProfile,
+                                        showProfileSelector = profiles.isNotEmpty(),
+                                        profileChoices = inlineProfiles,
+                                        activeProfileId = activeProfileId,
+                                        profileSwitchId = inlineProfileSwitchId,
+                                        profileSwitchBusy = inlineSwitchBusy,
+                                        profilePinVisible = inlinePinTarget != null,
+                                        registerProfileBack = { sidebarProfileBackAction = it },
+                                        onProfileChoose = onInlineProfileChoose,
+                                        onCancelProfileCheck = { cancelInlineProfileCheck() },
+                                        onAddProfile = {
+                                            navController.navigate(Screen.AddProfile.route) { launchSingleTop = true }
+                                        },
+                                        diagnostics = sidebarPerf,
                                         onNavigate = { optimisticRoute = it },
                                         onExitApp = handleExitApp
                                     )
@@ -1363,6 +1520,50 @@ open class MainActivity : ComponentActivity() {
                                         onExitApp = handleExitApp
                                     )
                                 }
+                            }
+
+                            if (modernSidebarEnabled) inlinePinTarget?.let { target ->
+                                SidebarProfilePinEntry(
+                                    profile = target,
+                                    isWorking = inlineSwitchBusy,
+                                    errorMessage = inlinePinError,
+                                    onClearError = { inlinePinError = null },
+                                    onDismiss = {
+                                        if (!inlineSwitchBusy) {
+                                            inlinePinTarget = null
+                                            inlinePinError = null
+                                        }
+                                    },
+                                    onSubmit = { pin ->
+                                        if (!inlineSwitchBusy) {
+                                            inlineSwitchBusy = true
+                                            lifecycleScope.launch {
+                                                try {
+                                                    val account = authManager.authState.value
+                                                    val result = checkNotNull(withTimeoutOrNull(SIDEBAR_PROFILE_REQUEST_TIMEOUT_MS) {
+                                                        profileSyncService.verifyProfilePin(target.id, pin).getOrThrow()
+                                                    }) { "Timed out verifying the profile PIN" }
+                                                    check(authManager.authState.value == account)
+                                                    if (result.unlocked) {
+                                                        finishInlineSwitch(target.id)
+                                                        inlinePinTarget = null
+                                                        inlinePinError = null
+                                                    } else {
+                                                        inlinePinError = if (result.retryAfterSeconds > 0)
+                                                            context.getString(R.string.profile_pin_locked, result.retryAfterSeconds)
+                                                        else context.getString(R.string.profile_pin_invalid)
+                                                    }
+                                                } catch (cancel: CancellationException) {
+                                                    throw cancel
+                                                } catch (error: Exception) {
+                                                    inlinePinError = context.getString(R.string.profile_pin_verify_error)
+                                                } finally {
+                                                    inlineSwitchBusy = false
+                                                }
+                                            }
+                                        }
+                                    }
+                                )
                             }
 
                             val autoNextOverlay by externalPlaybackTracker.autoNextOverlay.collectAsState()
@@ -1434,11 +1635,10 @@ open class MainActivity : ComponentActivity() {
         }
 
         jankStats = JankStats.createAndTrack(window) { frameData ->
-            if (frameData.isJank) {
-                Log.w(
-                    "JankStats",
-                    "JANK: ${frameData.frameDurationUiNanos / 1_000_000}ms | states: ${frameData.states}"
-                )
+            if (BuildConfig.IS_DEBUG_BUILD) {
+                sidebarPerf.frame(frameData.frameDurationUiNanos, frameData.isJank)
+            } else if (frameData.isJank) {
+                Log.w("JankStats", "JANK: ${frameData.frameDurationUiNanos / 1_000_000}ms | states: ${frameData.states}")
             }
         }
     }
@@ -1510,6 +1710,7 @@ open class MainActivity : ComponentActivity() {
     override fun onPause() {
         super.onPause()
         if (::jankStats.isInitialized) jankStats.isTrackingEnabled = false
+        sidebarPerf.flush()
     }
 
     // Intercept Back at the Activity level, before any Compose BackHandler, so the auto-next loader
@@ -1522,6 +1723,8 @@ open class MainActivity : ComponentActivity() {
     val longPressBackHeld = mutableStateOf(false)
 
     private val ambientIdleController = AmbientIdleController()
+    private var sidebarProfileBackAction: (() -> Unit)? = null
+    private val sidebarProfileBackGesture = SidebarProfileBackGesture()
 
     override fun onUserInteraction() {
         super.onUserInteraction()
@@ -1545,6 +1748,8 @@ open class MainActivity : ComponentActivity() {
             }
             return true
         }
+        // Own a complete hardware Back gesture before destination BackHandlers.
+        if (sidebarProfileBackGesture.consume(event, sidebarProfileBackAction)) return true
         return super.dispatchKeyEvent(event)
     }
 
@@ -1595,6 +1800,16 @@ private fun SidebarFocusRecoveryEffect(
     }
 }
 
+internal suspend fun requestSidebarFocus(request: () -> Boolean): Boolean {
+    repeat(SIDEBAR_FOCUS_RECOVERY_ATTEMPTS) {
+        withFrameNanos { }
+        if (request()) return true
+    }
+    return false
+}
+
+private fun FocusRequester.tryRequestSidebarFocus(): Boolean = runCatching { requestFocus() }.getOrDefault(false)
+
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 private fun LegacySidebarScaffold(
@@ -1636,9 +1851,6 @@ private fun LegacySidebarScaffold(
     var pendingContentFocusTransfer by remember { mutableStateOf(false) }
     var pendingSidebarFocusRequest by remember { mutableStateOf(false) }
     var drawerHasFocus by remember { mutableStateOf(false) }
-    // Bumped on every key event the drawer sees so the auto-collapse timer
-    // resets while the user navigates between drawer items.
-    var legacyDrawerInteractionVersion by remember { mutableStateOf(0) }
 
 
     BackHandler(enabled = currentRoute in rootRoutes && drawerState.currentValue == DrawerValue.Closed) {
@@ -1699,9 +1911,6 @@ private fun LegacySidebarScaffold(
                         .selectableGroup()
                         .onFocusChanged { drawerHasFocus = it.hasFocus }
                         .onPreviewKeyEvent { keyEvent ->
-                            if (keyEvent.type == KeyEventType.KeyDown) {
-                                legacyDrawerInteractionVersion++
-                            }
                             val closeKey = if (isRtl) Key.DirectionLeft else Key.DirectionRight
                             if (keyEvent.key == closeKey && keyEvent.type == KeyEventType.KeyDown) {
                                 drawerState.setValue(DrawerValue.Closed)
@@ -2004,28 +2213,28 @@ private fun LegacySidebarButton(
 }
 }
 
-// Auto-collapse the floating pill back to icon-only when the user reveals
-// its label (DPAD UP from content) and then leaves it idle. The DPAD DOWN
-// path already collapses it instantly, this just covers the case where the
-// user releases UP and walks away.
-@Composable
-private fun FloatingPillAutoCollapseEffect(
-    showSidebar: Boolean,
-    isFloatingPillIconOnly: Boolean,
-    keepFloatingPillExpanded: Boolean,
-    isSidebarExpanded: Boolean,
-    pillExpandRequestCount: androidx.compose.runtime.IntState,
-    onCollapse: () -> Unit
-) {
-    val requestCount = pillExpandRequestCount.intValue
-    LaunchedEffect(isFloatingPillIconOnly, keepFloatingPillExpanded, showSidebar, isSidebarExpanded, requestCount) {
-        if (!showSidebar || isFloatingPillIconOnly || keepFloatingPillExpanded || isSidebarExpanded) {
-            return@LaunchedEffect
-        }
-        delay(SIDEBAR_AUTO_COLLAPSE_DELAY_MS)
-        onCollapse()
-    }
+private enum class GlassMenuState {
+    Expanded, Pill, Circle, Hidden, HiddenAfterExpanded;
+
+    val isCompact: Boolean get() = this == Pill || this == Circle
 }
+
+// Reference uses one spring with mass=1 for the morph channels.
+// Compose is a different integrator: retain the experimental 2x time
+// scale until measured against a device recording of the reference.
+internal fun sidebarReferenceSpring(damping: Float, stiffness: Float, visibilityThreshold: Float) =
+    spring<Float>(
+        dampingRatio = damping / (2f * kotlin.math.sqrt(stiffness)),
+        stiffness = stiffness * 4f,
+        visibilityThreshold = visibilityThreshold
+    )
+
+internal fun sidebarReferenceWidth(expand: Float, pillOpacity: Float, pillWidth: Float): Float {
+    val p = expand.coerceIn(0f, 1f)
+    val startWidth = if (pillOpacity > 0f) pillWidth else 250f
+    return startWidth + (358f - startWidth) * p
+}
+
 
 @Composable
 private fun ModernSidebarScaffold(
@@ -2044,76 +2253,121 @@ private fun ModernSidebarScaffold(
     activeProfileColorHex: String,
     activeProfileAvatarImageUrl: String?,
     showProfileSelector: Boolean,
-    onSwitchProfile: () -> Unit,
+    profileChoices: List<SidebarProfileChoice>,
+    activeProfileId: Int,
+    profileSwitchId: Int?,
+    profileSwitchBusy: Boolean,
+    profilePinVisible: Boolean,
+    registerProfileBack: ((() -> Unit)?) -> Unit,
+    onProfileChoose: (Int) -> Unit,
+    onCancelProfileCheck: () -> Unit,
+    onAddProfile: () -> Unit,
+    diagnostics: SidebarFrameDiagnostics,
     onNavigate: (String) -> Unit,
     onExitApp: () -> Unit
 ) {
     val showSidebar = currentRoute in rootRoutes
-    val sidebarTokens = NuvioComponents.tokens.sidebar
-    val collapsedSidebarWidth = if (sidebarCollapsed) NuvioTheme.spacing.none else sidebarTokens.collapsedWidth
-    val openSidebarWidth = sidebarTokens.expandedWidth
+    val configuration = LocalConfiguration.current
+    val glassUnit = kotlin.math.sqrt((configuration.screenWidthDp / 1920f) * (configuration.screenHeightDp / 1080f))
+        .coerceAtLeast(0.1f)
 
     val focusManager = LocalFocusManager.current
     val isRtl = isRtlLayout()
     val contentFocusRequester = remember { FocusRequester() }
+    val pageFocusRequester = remember { FocusRequester() }
+    val closeKeyGuard = remember { SidebarCloseKeyGuard() }
     val drawerItemFocusRequesters = rememberDrawerItemFocusRequesters(drawerItems)
+    val profilePillLabel = stringResource(R.string.sidebar_switch_profile)
+    val profilePillItem = remember(profilePillLabel) { DrawerItem("profilePicker", profilePillLabel, icon = Icons.Default.Person) }
     val keyboardController = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
 
     var isSidebarExpanded by remember { mutableStateOf(false) }
+    var showProfilePicker by remember { mutableStateOf(false) }
+    var profileGridAnimationActive by remember { mutableStateOf(false) }
+    var openingProfiles by remember { mutableStateOf(false) }
+    var returningFromProfiles by remember { mutableStateOf(false) }
+    var closingProfilesToContent by remember { mutableStateOf(false) }
+    var pickerHasFocus by remember { mutableStateOf(false) }
+    val pickerFocusRequester = remember { FocusRequester() }
+    val profileHeaderFocusRequester = remember { FocusRequester() }
     var sidebarCollapsePending by remember { mutableStateOf(false) }
     var pendingContentFocusTransfer by remember { mutableStateOf(false) }
     var pendingSidebarFocusRequest by remember { mutableStateOf(false) }
     var sidebarHasFocus by remember { mutableStateOf(false) }
     var focusedDrawerIndex by remember { mutableStateOf(-1) }
-    var isFloatingPillIconOnly by remember { mutableStateOf(false) }
-    val pillExpandRequestCountState = remember { mutableIntStateOf(0) }
-    val keepFloatingPillExpanded = false
-    val keepSidebarFocusDuringCollapse =
-        isSidebarExpanded || sidebarCollapsePending || pendingContentFocusTransfer
+    var showFloatingPillAsCircle by remember { mutableStateOf(false) }
+    var sidebarActivityTick by remember { mutableIntStateOf(0) }
+    val profileOverlayOwnsFocus = showProfilePicker || openingProfiles || returningFromProfiles || closingProfilesToContent
+    val profileBackOwned = profileOverlayOwnsFocus || profileGridAnimationActive
+    val keepSidebarFocusDuringCollapse = isSidebarExpanded || sidebarCollapsePending || pendingContentFocusTransfer || openingProfiles
+    fun openSidebar() {
+        if (pendingContentFocusTransfer || sidebarCollapsePending || isSidebarExpanded) return
+        isSidebarExpanded = true
+        pendingSidebarFocusRequest = true
+    }
+    fun returnToMenu() {
+        if (!showProfilePicker || profileSwitchBusy || profilePinVisible || returningFromProfiles || closingProfilesToContent) return
+        onCancelProfileCheck()
+        openingProfiles = false
+        returningFromProfiles = true
+        diagnostics.mark("profile_return_start")
+        showProfilePicker = false
+        // Keep the old focus target until the header accepts the handoff.
+        isSidebarExpanded = true
+        pendingSidebarFocusRequest = true
+    }
+    val latestProfileBack = rememberUpdatedState<() -> Unit>({ returnToMenu() })
+    DisposableEffect(profileBackOwned, profilePinVisible) {
+        registerProfileBack(if (profileBackOwned && !profilePinVisible) ({ latestProfileBack.value.invoke() }) else null)
+        onDispose { registerProfileBack(null) }
+    }
     val hasSidebarProfileItem = showProfileSelector && activeProfileName.isNotEmpty()
     val sidebarTopBoundaryIndex = if (hasSidebarProfileItem) drawerItems.size else 0
 
     LaunchedEffect(showSidebar) {
         if (!showSidebar) {
+            showProfilePicker = false
+            profileGridAnimationActive = false
+            openingProfiles = false
+            returningFromProfiles = false
+            closingProfilesToContent = false
             isSidebarExpanded = false
             sidebarCollapsePending = false
             pendingContentFocusTransfer = false
             pendingSidebarFocusRequest = false
-            isFloatingPillIconOnly = false
+            showFloatingPillAsCircle = false
         }
     }
 
     // Collapse sidebar when navigating between root routes (e.g. Settings -> Home via Back)
+    LaunchedEffect(currentRoute) {
+        if (showSidebar) {
+            repeat(2) { withFrameNanos { } }
+            diagnostics.mark("navigation_frames=$currentRoute")
+        }
+    }
     LaunchedEffect(currentRoute) {
         if (isSidebarExpanded && showSidebar) {
             sidebarCollapsePending = true
         }
     }
 
-    LaunchedEffect(keepFloatingPillExpanded, showSidebar) {
-        if (!showSidebar || keepFloatingPillExpanded) {
-            isFloatingPillIconOnly = false
-        }
-    }
-
     // Expand pill label briefly after navigating to a different root route
     LaunchedEffect(selectedDrawerRoute) {
         if (showSidebar && !isSidebarExpanded) {
-            isFloatingPillIconOnly = false
-            pillExpandRequestCountState.intValue += 1
+            showFloatingPillAsCircle = false
+            sidebarActivityTick++
         }
     }
 
-    BackHandler(enabled = currentRoute in rootRoutes && !isSidebarExpanded && !sidebarCollapsePending) {
-        isSidebarExpanded = true
-        sidebarCollapsePending = false
-        pendingSidebarFocusRequest = true
+    BackHandler(enabled = !profilePinVisible && !profileBackOwned && currentRoute in rootRoutes && !isSidebarExpanded && !sidebarCollapsePending && !pendingContentFocusTransfer) {
+        openSidebar()
     }
 
-    BackHandler(enabled = currentRoute in rootRoutes && isSidebarExpanded && !sidebarCollapsePending) {
-        if (longPressBackHeld.value) return@BackHandler
-        onExitApp()
+    BackHandler(enabled = !profilePinVisible && currentRoute in rootRoutes && isSidebarExpanded && !sidebarCollapsePending && !profileBackOwned) {
+        if (!longPressBackHeld.value && !profileSwitchBusy) onExitApp()
     }
+
 
     LaunchedEffect(sidebarCollapsePending, isSidebarExpanded, showSidebar) {
         if (!showSidebar || !sidebarCollapsePending) {
@@ -2123,97 +2377,175 @@ private fun ModernSidebarScaffold(
             sidebarCollapsePending = false
             return@LaunchedEffect
         }
-        delay(95L)
+        // The reference starts its closing spring immediately.
+        showProfilePicker = false
         isSidebarExpanded = false
         sidebarCollapsePending = false
     }
 
-    FloatingPillAutoCollapseEffect(
-        showSidebar = showSidebar,
-        isFloatingPillIconOnly = isFloatingPillIconOnly,
-        keepFloatingPillExpanded = keepFloatingPillExpanded,
-        isSidebarExpanded = isSidebarExpanded,
-        pillExpandRequestCount = pillExpandRequestCountState,
-        onCollapse = { isFloatingPillIconOnly = true }
-    )
-
-    val sidebarVisible = showSidebar && (isSidebarExpanded || !sidebarCollapsed)
-    val sidebarHazeState = remember { HazeState() }
-    // Panel is always laid out at full expanded width; open/close is
-    // purely a graphicsLayer transform (scale + alpha) so Compose never
-    // re-layouts and haze doesn't re-render blur every frame.
-    val sidebarWidth = if (sidebarVisible) openSidebarWidth else collapsedSidebarWidth
-    val animationDuration = if (sidebarVisible) 400 else 300
-    val animationEasing = if (sidebarVisible) FastOutSlowInEasing else FastOutLinearInEasing
-
-    val sidebarSlideX = NuvioTheme.spacing.none
-    val sidebarSurfaceAlpha by animateFloatAsState(
-        targetValue = if (isSidebarExpanded) 1f else 0f,
-        animationSpec = tween(durationMillis = if (isSidebarExpanded) 280 else 200, easing = animationEasing),
-        label = "sidebarSurfaceAlpha"
-    )
-    val shouldApplySidebarHaze = showSidebar && modernSidebarBlurEnabled
-    val sidebarTransition = updateTransition(
-        targetState = isSidebarExpanded,
-        label = "sidebarTransition"
-    )
-    // Labels and icons are always at full size — the panel is rendered
-    // complete and the open/close animation is purely graphicsLayer.
-    val sidebarLabelAlpha = 1f
-    val sidebarExpandProgress by sidebarTransition.animateFloat(
-        transitionSpec = {
-            if (targetState) {
-                tween(durationMillis = NuvioMotion.tokens.durations.sidebarPanelIn, easing = FastOutSlowInEasing)
-            } else {
-                tween(durationMillis = NuvioMotion.tokens.durations.sidebarPanelOut, easing = LinearOutSlowInEasing)
-            }
-        },
-        label = "sidebarExpandProgress"
-    ) { expanded ->
-        if (expanded) 1f else 0f
+    // Reference expanded-menu inactivity timeout. Compact visibility follows content navigation.
+    LaunchedEffect(isSidebarExpanded, showSidebar, focusedDrawerIndex, sidebarActivityTick, profileOverlayOwnsFocus, profilePinVisible) {
+        if (!showSidebar || !isSidebarExpanded || profileOverlayOwnsFocus || profilePinVisible) return@LaunchedEffect
+        delay(60_000L)
+        pendingContentFocusTransfer = true
+        sidebarCollapsePending = true
     }
 
-    // derivedStateOf prevents per-frame recomposition — only triggers when the boolean crosses the threshold
+    val profilePickerMotion = remember { androidx.compose.animation.core.Animatable(0f) }
+    LaunchedEffect(showProfilePicker, showSidebar) {
+        if (!showSidebar) {
+            profilePickerMotion.snapTo(0f)
+            return@LaunchedEffect
+        }
+        val motion = NuvioMotion.tokens
+        profilePickerMotion.animateTo(
+            targetValue = if (showProfilePicker) 1f else 0f,
+            animationSpec = tween(
+                durationMillis = if (showProfilePicker) motion.durations.medium else motion.durations.fast,
+                easing = if (showProfilePicker) motion.easings.emphasized else motion.easings.standard
+            )
+        )
+        if (!showProfilePicker && profileGridAnimationActive) {
+            profileGridAnimationActive = false
+            diagnostics.mark("profile_grid_hidden")
+        }
+    }
+    LaunchedEffect(showSidebar, showProfilePicker, profilePinVisible, pickerHasFocus) {
+        if (!showSidebar || !showProfilePicker || profilePinVisible) return@LaunchedEffect
+        if (pickerHasFocus || requestSidebarFocus { pickerFocusRequester.tryRequestSidebarFocus() }) {
+            openingProfiles = false
+        } else {
+            returnToMenu()
+        }
+    }
+    val canShowCompactPill = !sidebarCollapsed && selectedDrawerRoute != Screen.Search.route
+    var lastVisibleMenuState by remember { mutableStateOf(GlassMenuState.Pill) }
+    val target = when {
+        showProfilePicker && showSidebar -> GlassMenuState.Pill
+        isSidebarExpanded && showSidebar -> GlassMenuState.Expanded
+        showSidebar && canShowCompactPill -> if (showFloatingPillAsCircle) GlassMenuState.Circle else GlassMenuState.Pill
+        lastVisibleMenuState == GlassMenuState.Expanded -> GlassMenuState.HiddenAfterExpanded
+        else -> GlassMenuState.Hidden
+    }
+    LaunchedEffect(target) {
+        if (target == GlassMenuState.Expanded || target.isCompact) {
+            lastVisibleMenuState = target
+        }
+    }
+    // Compose preserves the spring velocity when the target reverses.
+    val density = LocalDensity.current
+    val pickerAnimating = profileGridAnimationActive || showProfilePicker
+    // Keep the switch-profile pill title until the grid hide animation completes.
+    val compactItem = if (profileGridAnimationActive) profilePillItem else selectedDrawerItem
+    val maxCompactWidth = (configuration.screenWidthDp / glassUnit - 118f).coerceAtLeast(89f)
+    val compactWidth = sidebarCompactWidth(compactItem.label, glassUnit, compactItem.route == profilePillItem.route).coerceAtMost(maxCompactWidth)
+    val transition = updateTransition(targetState = target, label = "referenceGlassMorph")
+    val sidebarExpandProgress by transition.animateFloat(
+        transitionSpec = { sidebarReferenceSpring(25f, 185f, .005f) },
+        label = "expand"
+    ) { if (it == GlassMenuState.Expanded) 1f else 0f }
+    val pillOpacity by transition.animateFloat(
+        transitionSpec = { sidebarReferenceSpring(25f, 185f, .005f) },
+        label = "pillOpacity"
+    ) { if (it.isCompact) 1f else 0f }
+    val backgroundOpacity by transition.animateFloat(
+        transitionSpec = { sidebarReferenceSpring(25f, 185f, .005f) },
+        label = "background"
+    ) { if (it.isCompact || it == GlassMenuState.Expanded) 1f else 0f }
+    val pillScaleProgress by transition.animateFloat(
+        transitionSpec = { sidebarReferenceSpring(25f, 185f, .005f) },
+        label = "pillScale"
+    ) { if (it == GlassMenuState.Hidden) 0f else 1f }
+    val circleProgress by transition.animateFloat(
+        transitionSpec = { sidebarReferenceSpring(25f, 185f, .005f) },
+        label = "compactCircle"
+    ) { if (it == GlassMenuState.Circle) 1f else 0f }
+    // The compact title has an additional independent ease-out envelope.
+    // This is separate from the spring opacity of the entire compact content.
+    val compactFade by animateFloatAsState(
+        targetValue = if (target == GlassMenuState.Pill) 1f else 0f,
+        animationSpec = tween(if (target == GlassMenuState.Pill) 140 else 90,
+            easing = LinearOutSlowInEasing),
+        label = "compactContentFade"
+    )
     val sidebarBlocksContentKeys by remember { derivedStateOf { sidebarExpandProgress > 0.2f } }
-    val sidebarShowExpandedPanel by remember { derivedStateOf { sidebarExpandProgress > 0.01f } }
-    val sidebarShowCollapsedPill by remember { derivedStateOf { sidebarExpandProgress < 0.98f } }
+    val surfaceAnimationVisible by remember {
+        derivedStateOf { backgroundOpacity > 0.001f || sidebarExpandProgress > 0.001f || pillOpacity > 0.001f }
+    }
+    // Share the material across the visible states and their transitions.
+    val surfaceVisible = showSidebar && (
+        target.isCompact || target == GlassMenuState.Expanded ||
+            surfaceAnimationVisible || pendingContentFocusTransfer
+        )
+    val translucentFallback = modernSidebarBlurEnabled && !supportsModernSidebarBlur
+    val gpuMaterialActive = modernSidebarBlurEnabled && supportsModernSidebarBlur && showSidebar && !profilePinVisible &&
+        (surfaceVisible || pickerAnimating)
+    val gpuMaterial = rememberSidebarGpuMaterial(
+        active = gpuMaterialActive,
+        radiusPx = with(density) { (DEFAULT_SIDEBAR_BLUR_RADIUS * glassUnit).dp.toPx() }
+    )
 
-    val sidebarIconScale = 1f
-    val sidebarBloomScale = 1f
-    val sidebarDeflateOffsetX = NuvioTheme.spacing.none
-    val sidebarDeflateOffsetY = NuvioTheme.spacing.none
+    // Keep the content draw modifier instance stable through menu animation frames.
+    val contentBackdropModifier = Modifier.sidebarGpuSource(gpuMaterial, gpuMaterialActive)
+    val diagnosticView = LocalView.current
+    val diagnosticPhase = when {
+        !showSidebar -> "hidden"
+        showProfilePicker -> "profiles"
+        isSidebarExpanded -> "expanded"
+        transition.isRunning -> "transition"
+        target == GlassMenuState.Pill -> "compact_idle"
+        target == GlassMenuState.Circle -> "compact_circle"
+        else -> "hidden"
+    }
+    LaunchedEffect(diagnosticPhase, gpuMaterialActive) {
+        val state = PerformanceMetricsState.getHolderForHierarchy(diagnosticView).state
+        state?.putState("SidebarPhase", diagnosticPhase)
+        state?.putState("SidebarGPU", if (gpuMaterialActive) "requested" else "off")
+        diagnostics.mark("phase=$diagnosticPhase gpuRequested=$gpuMaterialActive backend=${gpuMaterialActive && gpuMaterial != null}")
+    }
 
-    LaunchedEffect(isSidebarExpanded, sidebarCollapsePending, pendingContentFocusTransfer, showSidebar) {
-        if (!showSidebar || !pendingContentFocusTransfer || isSidebarExpanded || sidebarCollapsePending) {
+    val waitingForProfilePicker = closingProfilesToContent && pickerAnimating
+    LaunchedEffect(isSidebarExpanded, sidebarCollapsePending, pendingContentFocusTransfer, showSidebar, waitingForProfilePicker) {
+        if (!showSidebar || !pendingContentFocusTransfer || isSidebarExpanded || sidebarCollapsePending || waitingForProfilePicker) {
             return@LaunchedEffect
         }
         repeat(2) { withFrameNanos { } }
-        runCatching { contentFocusRequester.requestFocus() }
+        if (!contentFocusRequester.tryRequestSidebarFocus()) {
+            // Other root pages may not register a content focus target.
+            pageFocusRequester.tryRequestSidebarFocus()
+        }
         pendingContentFocusTransfer = false
+        closingProfilesToContent = false
     }
 
-    LaunchedEffect(isSidebarExpanded, pendingSidebarFocusRequest, showSidebar, selectedDrawerRoute) {
+    LaunchedEffect(isSidebarExpanded, pendingSidebarFocusRequest, showSidebar, selectedDrawerRoute, drawerItems, returningFromProfiles, hasSidebarProfileItem) {
         if (!showSidebar || !pendingSidebarFocusRequest || !isSidebarExpanded) {
             return@LaunchedEffect
         }
-        val targetRoute = selectedDrawerRoute ?: drawerItems.firstOrNull()?.route ?: run {
-            pendingSidebarFocusRequest = false
-            return@LaunchedEffect
+        val returning = returningFromProfiles
+        val selectedRequester = selectedDrawerRoute?.let(drawerItemFocusRequesters::get)
+        val firstRequester = drawerItems.firstOrNull()?.let { drawerItemFocusRequesters[it.route] }
+        val focused = requestSidebarFocus {
+            (returning && hasSidebarProfileItem && profileHeaderFocusRequester.tryRequestSidebarFocus()) ||
+                selectedRequester?.tryRequestSidebarFocus() == true ||
+                (firstRequester !== selectedRequester && firstRequester?.tryRequestSidebarFocus() == true) ||
+                sidebarHasFocus
         }
-        val requester = drawerItemFocusRequesters[targetRoute] ?: run {
-            pendingSidebarFocusRequest = false
-            return@LaunchedEffect
-        }
-        repeat(2) { withFrameNanos { } }
-        runCatching { requester.requestFocus() }
         pendingSidebarFocusRequest = false
+        returningFromProfiles = false
+        if (!focused) {
+            pendingContentFocusTransfer = true
+            sidebarCollapsePending = true
+        } else if (returning) {
+            diagnostics.mark("profile_return_focus")
+        }
     }
 
     SidebarFocusRecoveryEffect(
         drawerItems = drawerItems,
         selectedDrawerRoute = selectedDrawerRoute,
         drawerItemFocusRequesters = drawerItemFocusRequesters,
-        sidebarOwnsFocus = showSidebar && isSidebarExpanded && !sidebarCollapsePending,
+        sidebarOwnsFocus = showSidebar && isSidebarExpanded && !sidebarCollapsePending && !profileOverlayOwnsFocus && !pendingSidebarFocusRequest && !profilePinVisible,
         sidebarHasFocus = sidebarHasFocus
     )
 
@@ -2221,6 +2553,10 @@ private fun ModernSidebarScaffold(
         modifier = Modifier
             .fillMaxSize()
             .onPreviewKeyEvent { keyEvent ->
+                // Consume the closing key through release, even after focus moves into content.
+                if (closeKeyGuard.consume(keyEvent.nativeKeyEvent)) return@onPreviewKeyEvent true
+                if ((openingProfiles || returningFromProfiles || closingProfilesToContent) && isBlockedContentKey(keyEvent.key)) return@onPreviewKeyEvent true
+                if (pendingContentFocusTransfer && isBlockedContentKey(keyEvent.key)) return@onPreviewKeyEvent true
                 // Consume all Back key events after long-press until released,
                 // preventing the exit-app BackHandler from firing during the hold.
                 if (longPressBackHeld.value && keyEvent.key == Key.Back) {
@@ -2233,10 +2569,8 @@ private fun ModernSidebarScaffold(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .then(
-                    if (shouldApplySidebarHaze) Modifier.hazeSource(state = sidebarHazeState)
-                    else Modifier
-                )
+                .then(contentBackdropModifier)
+                .focusRequester(pageFocusRequester)
                 .onPreviewKeyEvent { keyEvent ->
                     // Long-press Back on a root route directly opens the sidebar,
                     // bypassing the "scroll row to start" BackHandler in home content.
@@ -2251,9 +2585,7 @@ private fun ModernSidebarScaffold(
                         ) {
                             if (!longPressBackHeld.value) {
                                 longPressBackHeld.value = true
-                                isSidebarExpanded = true
-                                sidebarCollapsePending = false
-                                pendingSidebarFocusRequest = true
+                                openSidebar()
                             }
                             return@onPreviewKeyEvent true
                         }
@@ -2262,38 +2594,34 @@ private fun ModernSidebarScaffold(
                             return@onPreviewKeyEvent true
                         }
                     }
+                    if (profileOverlayOwnsFocus && !profilePinVisible && isBlockedContentKey(keyEvent.key)) return@onPreviewKeyEvent true
                     if (
                         isSidebarExpanded &&
                         !sidebarCollapsePending &&
                         sidebarBlocksContentKeys &&
                         keyEvent.type == KeyEventType.KeyDown &&
                         isBlockedContentKey(keyEvent.key)
+                    ) return@onPreviewKeyEvent true
+
+                    if (showSidebar && canShowCompactPill && !isSidebarExpanded && !profileOverlayOwnsFocus &&
+                        !profilePinVisible && !pendingContentFocusTransfer && keyEvent.type == KeyEventType.KeyDown
                     ) {
-                        true
-                    } else {
-                        false
+                        when (keyEvent.key) {
+                            Key.DirectionDown -> showFloatingPillAsCircle = true
+                            Key.DirectionUp -> showFloatingPillAsCircle = false
+                            else -> Unit
+                        }
                     }
+                    false
                 }
                 .onKeyEvent { keyEvent ->
-                    if (showSidebar && !isSidebarExpanded && keyEvent.type == KeyEventType.KeyDown) {
-                        if (!keepFloatingPillExpanded) {
-                            when (keyEvent.key) {
-                                Key.DirectionDown -> isFloatingPillIconOnly = true
-                                Key.DirectionUp -> {
-                                    isFloatingPillIconOnly = false
-                                    pillExpandRequestCountState.intValue += 1
-                                }
-                                else -> Unit
-                            }
-                        }
+                    if (showSidebar && !isSidebarExpanded && !profileOverlayOwnsFocus && !pendingContentFocusTransfer && keyEvent.type == KeyEventType.KeyDown) {
                         val openKey = if (isRtl) Key.DirectionRight else Key.DirectionLeft
                         if (keyEvent.key == openKey) {
                             if (focusManager.moveFocus(if (isRtl) FocusDirection.Right else FocusDirection.Left)) {
                                 true
                             } else {
-                                isSidebarExpanded = true
-                                sidebarCollapsePending = false
-                                pendingSidebarFocusRequest = true
+                                openSidebar()
                                 true
                             }
                         } else {
@@ -2305,48 +2633,88 @@ private fun ModernSidebarScaffold(
                 }
         ) {
             CompositionLocalProvider(
-                LocalSidebarExpanded provides isSidebarExpanded,
+                LocalSidebarExpanded provides (isSidebarExpanded || profileOverlayOwnsFocus || pendingContentFocusTransfer),
                 LocalContentFocusRequester provides contentFocusRequester
             ) {
                 NuvioNavHost(
                     navController = navController,
                     startDestination = startDestination,
-                    hideBuiltInHeaders = hideBuiltInHeaders
+                    hideBuiltInHeaders = hideBuiltInHeaders,
+                    discoverIsRoot = Screen.Discover.route in rootRoutes,
+                    immediateRootRoutes = rootRoutes
                 )
             }
         }
 
-        if (showSidebar && (sidebarVisible || sidebarShowExpandedPanel)) {
-            val panelShape = RoundedCornerShape(sidebarTokens.panelRadius)
-            val showExpandedPanel = isSidebarExpanded || sidebarShowExpandedPanel
+        // Register after NavHost so non-hardware Back is also owned by the overlay.
+        BackHandler(enabled = profileBackOwned && !profilePinVisible) { returnToMenu() }
 
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .width(openSidebarWidth)
-                    .padding(start = NuvioTheme.spacing.lg - NuvioTheme.spacing.xxs, top = NuvioTheme.spacing.lg, bottom = NuvioTheme.spacing.md, end = NuvioTheme.spacing.sm)
-                    .graphicsLayer {
-                        val progress = sidebarExpandProgress
-                        alpha = sidebarSurfaceAlpha
-                        val s = 0.92f + 0.08f * progress
-                        scaleX = s
-                        scaleY = s
-                        transformOrigin = TransformOrigin(0f, 0f)
-                    }
+        // Read per-frame animation values in a separate restart scope so the
+        // NavHost and its input/focus subtree do not recompose at spring speed.
+        SidebarVisualScope {
+        // A single persistent surface morphs between the pill and expanded menu.
+        // The focusable menu children are present only during expansion/handoff.
+        if (surfaceVisible) {
+            val progress = sidebarExpandProgress.coerceIn(0f, 1f)
+            val compactOpacity = pillOpacity.coerceIn(0f, 1f)
+            val materialOpacity = backgroundOpacity.coerceIn(0f, 1f)
+            val visualScale = 0.8f + 0.2f * pillScaleProgress.coerceIn(0f, 1f)
+            val navigationHeight = (136f + 66f * drawerItems.size +
+                10f * (drawerItems.size - 1).coerceAtLeast(0) + 19f).coerceAtMost(1010f)
+            val expandedHeight = navigationHeight
+            val insetUnits = SIDEBAR_PILL_INSET - 24f * progress
+            val inset = (insetUnits * glassUnit).dp
+            val indicatorWidth = sidebarCompactIndicatorWidth(compactWidth, circleProgress)
+            val glassWidth = (sidebarReferenceWidth(progress, compactOpacity, indicatorWidth) * glassUnit).dp
+            val glassHeight = ((SIDEBAR_COMPACT_HEIGHT + (expandedHeight - SIDEBAR_COMPACT_HEIGHT) * progress) * glassUnit).dp
+            val glassShape = RoundedCornerShape(((SIDEBAR_COMPACT_HEIGHT / 2f + 22f * progress) * glassUnit).dp)
+            val listOffset = 35f - insetUnits
+            val pillOffset = SIDEBAR_PILL_INSET - insetUnits
+
+            if (!profilePinVisible) {
+                SidebarPillChevron(
+                    referenceScale = glassUnit,
+                    pillOpacity = compactOpacity,
+                    expansionProgress = progress,
+                    circleProgress = circleProgress
+                )
+            }
+
+            // Material alpha is independent of the content alpha. Scale the material
+            // around its own center; keep list and title in reference coordinates.
+            run {
+                Box(
+                    modifier = Modifier.align(Alignment.TopStart)
+                        .padding(start = inset, top = inset)
+                        .width(glassWidth).height(glassHeight)
+                ) {
+                    SidebarMorphSurface(
+                        modifier = Modifier.fillMaxSize(),
+                        shape = glassShape,
+                        referenceScale = glassUnit,
+                        opacity = materialOpacity,
+                        scale = visualScale,
+                        material = gpuMaterial,
+                        translucentFallback = translucentFallback
+                    )
+                    Box(
+                        modifier = Modifier.fillMaxSize().clip(glassShape)
                     .selectableGroup()
                     .onFocusChanged { sidebarHasFocus = it.hasFocus }
+                    .focusGroup()
                     .onPreviewKeyEvent { keyEvent ->
                         if (!isSidebarExpanded || keyEvent.type != KeyEventType.KeyDown) {
                             return@onPreviewKeyEvent false
                         }
+                        sidebarActivityTick++
                         when (keyEvent.key) {
                             Key.DirectionUp -> {
                                 if (focusedDrawerIndex == sidebarTopBoundaryIndex) {
                                     true
                                 } else {
-                                    // Move focus within the sidebar; consume unconditionally
-                                    // so focus never escapes into the content behind.
-                                    focusManager.moveFocus(FocusDirection.Up)
+                                    val previous = focusedDrawerIndex - 1
+                                    drawerItems.getOrNull(previous)?.route?.let { drawerItemFocusRequesters[it]?.requestFocus() }
+                                        ?: if (previous < 0 && hasSidebarProfileItem) profileHeaderFocusRequester.requestFocus() else false
                                     true
                                 }
                             }
@@ -2364,7 +2732,7 @@ private fun ModernSidebarScaffold(
                                     }
                                     true
                                 } else {
-                                    focusManager.moveFocus(FocusDirection.Down)
+                                    drawerItems.getOrNull(focusedDrawerIndex + 1)?.route?.let { drawerItemFocusRequesters[it]?.requestFocus() }
                                     true
                                 }
                             }
@@ -2372,194 +2740,167 @@ private fun ModernSidebarScaffold(
                             Key.DirectionRight, Key.DirectionLeft -> {
                                 val collapseKey = if (isRtl) Key.DirectionLeft else Key.DirectionRight
                                 if (keyEvent.key == collapseKey) {
-                                    pendingContentFocusTransfer = false
+                                    closeKeyGuard.arm(keyEvent.nativeKeyEvent)
+                                    pendingContentFocusTransfer = true
                                     sidebarCollapsePending = true
                                     true
                                 } else {
-                                    false
+                                    // Do not let focus search through the capsule into the content.
+                                    true
                                 }
                             }
 
                             else -> false
                         }
                     }
-            ) {
-                if (showExpandedPanel) {
+                    ) {
+                    if (isSidebarExpanded || openingProfiles || progress > 0.005f || (pendingContentFocusTransfer && !profileOverlayOwnsFocus)) {
+                    Box(Modifier.fillMaxSize()) {
                     ModernSidebarBlurPanel(
                         drawerItems = drawerItems,
                         selectedDrawerRoute = selectedDrawerRoute,
-                        keepSidebarFocusDuringCollapse = keepSidebarFocusDuringCollapse,
-                        sidebarLabelAlpha = sidebarLabelAlpha,
-                        sidebarIconScale = sidebarIconScale,
+                        keepSidebarFocusDuringCollapse = keepSidebarFocusDuringCollapse && (!showProfilePicker || openingProfiles) && !profilePinVisible,
                         sidebarExpandProgress = sidebarExpandProgress,
-                        blurEnabled = modernSidebarBlurEnabled,
-                        sidebarHazeState = sidebarHazeState,
-                        panelShape = panelShape,
+                        listScale = (glassWidth.value / (358f * glassUnit)).coerceIn(0.1f, 1f),
+                        listOffset = listOffset,
+                        referenceScale = glassUnit,
                         drawerItemFocusRequesters = drawerItemFocusRequesters,
+                        profileHeaderFocusRequester = profileHeaderFocusRequester,
                         onDrawerItemFocused = { focusedDrawerIndex = it },
                         onDrawerItemClick = { targetRoute ->
-                            keyboardController?.hide()
-                            onNavigate(targetRoute)
-                            navigateToDrawerRoute(
-                                navController = navController,
-                                currentRoute = currentRoute,
-                                targetRoute = targetRoute
-                            )
+                            val sameRoute = currentRoute == targetRoute
+                            diagnostics.mark("navigation_click=$targetRoute")
+                            // Publish menu collapse before invoking the destination.
+                            // Never await the morph or trigger a second navigation.
                             pendingSidebarFocusRequest = false
+                            pendingContentFocusTransfer = sameRoute
                             isSidebarExpanded = false
                             sidebarCollapsePending = false
-                            pendingContentFocusTransfer = currentRoute == targetRoute
+                            keyboardController?.hide()
+                            onNavigate(targetRoute)
+                            sidebarTrace("Sidebar/navigateRoot") {
+                                navigateToDrawerRoute(
+                                    navController = navController,
+                                    currentRoute = currentRoute,
+                                    targetRoute = targetRoute
+                                )
+                            }
                         },
                         activeProfileName = activeProfileName,
                         activeProfileColorHex = activeProfileColorHex,
                         activeProfileAvatarImageUrl = activeProfileAvatarImageUrl,
                         showProfileSelector = showProfileSelector,
-                        onSwitchProfile = onSwitchProfile
+                        onSwitchProfile = {
+                            openingProfiles = true
+                            profileGridAnimationActive = true
+                            showProfilePicker = true
+                            isSidebarExpanded = false
+                            pendingSidebarFocusRequest = false
+                        }
                     )
+                    }
+                    }
+                    // Keep the compact title in the same composition slot while
+                    // it fades, but never enable a hit target during handoff.
+                    SidebarCompactContent(
+                            item = compactItem,
+                            referenceScale = glassUnit,
+                            opacity = compactOpacity,
+                            contentFade = compactFade,
+                            circleProgress = circleProgress,
+                            scale = visualScale,
+                            pivotX = if (isRtl) 1f else 0f,
+                            pivotY = (glassHeight.value / (SIDEBAR_COMPACT_HEIGHT * glassUnit) * 0.5f).coerceAtLeast(0f),
+                            modifier = Modifier.align(Alignment.TopStart)
+                                .offset(x = (pillOffset * glassUnit).dp, y = (pillOffset * glassUnit).dp)
+                                .requiredWidth((indicatorWidth * glassUnit).dp),
+                            interactive = target.isCompact && !transition.isRunning &&
+                                !pendingContentFocusTransfer && !profileOverlayOwnsFocus && !pickerAnimating,
+                            onExpand = {
+                                showProfilePicker = false
+                                openSidebar()
+                            }
+                        )
+                    }
                 }
             }
-
-            if (
-                !sidebarCollapsed &&
-                sidebarShowCollapsedPill &&
-                selectedDrawerRoute != Screen.Search.route
-            ) {
-                CollapsedSidebarPill(
-                    label = selectedDrawerItem.label,
-                    iconRes = selectedDrawerItem.iconRes,
-                    icon = selectedDrawerItem.icon,
-                    iconOnly = isFloatingPillIconOnly && !keepFloatingPillExpanded,
-                    blurEnabled = modernSidebarBlurEnabled,
-                    hazeState = if (modernSidebarBlurEnabled) sidebarHazeState else null,
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .offset {
-                            IntOffset(
-                                (NuvioTheme.spacing.lg - NuvioTheme.spacing.xxs).roundToPx(),
-                                (NuvioTheme.spacing.lg + sidebarDeflateOffsetY).roundToPx()
-                            )
+        }
+        }
+        // Keep profile motion local to this overlay so the NavHost and menu stay stable.
+        SidebarVisualScope {
+        if (showSidebar && (profileOverlayOwnsFocus || pickerAnimating)) {
+            val count = (profileChoices.size + if (profileChoices.size < 6) 1 else 0).coerceAtLeast(1)
+            val gridShape = RoundedCornerShape((48 * glassUnit).dp)
+            Box(
+                modifier = Modifier.align(Alignment.TopStart)
+                    .padding(start = (50 * glassUnit).dp, top = (126 * glassUnit).dp)
+                    .width((sidebarProfileGridWidth(count) * glassUnit).dp)
+                    .height((sidebarProfileGridHeight(count) * glassUnit).dp)
+                    .graphicsLayer {
+                        // Read animation state in the layer, not composition. Grid
+                        // geometry and avatar children remain unchanged per frame.
+                        val gridProgress = profilePickerMotion.value.coerceIn(0f, 1f)
+                        alpha = gridProgress
+                        scaleX = 0.96f + 0.04f * gridProgress
+                        scaleY = scaleX
+                        translationY = (24 * glassUnit).dp.toPx() * (1f - gridProgress)
+                        transformOrigin = TransformOrigin.Center
+                    }
+                    .sidebarProfileNavigation(
+                        enabled = showProfilePicker && !profilePinVisible,
+                        busy = profileSwitchBusy,
+                        rtl = isRtl,
+                        moveFocus = focusManager::moveFocus,
+                        returnToMenu = { event ->
+                            closeKeyGuard.arm(event.nativeKeyEvent)
+                            returnToMenu()
                         }
-                        .graphicsLayer {
-                            val progress = sidebarExpandProgress
-                            alpha = 1f - progress
-                            val s = 0.9f + (0.1f * (1f - progress))
-                            scaleX = s
-                            scaleY = s
-                            transformOrigin = TransformOrigin(0f, 0f)
-                        },
-                    onExpand = {
-                        isSidebarExpanded = true
-                        sidebarCollapsePending = false
-                        pendingSidebarFocusRequest = true
+                    )
+            ) {
+                // Only the background sibling receives material effects.
+                Box(
+                    Modifier.fillMaxSize().sidebarGlassSurface(
+                        shape = gridShape,
+                        referenceScale = glassUnit,
+                        gpuMaterial = gpuMaterial,
+                        translucentFallback = translucentFallback,
+                        shadowOpacity = .2f
+                    )
+                )
+                SidebarProfilePicker(
+                    profiles = profileChoices,
+                    activeId = activeProfileId,
+                    referenceScale = glassUnit,
+                    opacity = 1f,
+                    enabled = profileOverlayOwnsFocus && !profilePinVisible,
+                    interactive = showProfilePicker && !openingProfiles && !profilePinVisible,
+                    onGridFocusChanged = { pickerHasFocus = it },
+                    switching = profileSwitchBusy || profileSwitchId != null,
+                    switchingProfileId = profileSwitchId,
+                    focusRequester = pickerFocusRequester,
+                    onChoose = { id ->
+                        if (id == activeProfileId) {
+                            closingProfilesToContent = true
+                            showProfilePicker = false
+                            pendingContentFocusTransfer = true
+                        } else onProfileChoose(id)
+                    },
+                    onAddProfile = {
+                        showProfilePicker = false
+                        onAddProfile()
                     }
                 )
             }
+        }
         }
     }
 }
 
 @Composable
-private fun CollapsedSidebarPill(
-    label: String,
-    iconRes: Int?,
-    icon: ImageVector?,
-    iconOnly: Boolean,
-    blurEnabled: Boolean,
-    hazeState: HazeState? = null,
-    modifier: Modifier = Modifier,
-    onExpand: () -> Unit
+private fun androidx.compose.foundation.layout.BoxScope.SidebarVisualScope(
+    content: @Composable androidx.compose.foundation.layout.BoxScope.() -> Unit
 ) {
-    val pillShape = RoundedCornerShape(NuvioRadii.tokens.full)
-    val colors = NuvioTheme.colors
-    val bgElevated = colors.BackgroundElevated
-    val bgCard = colors.BackgroundCard
-    val borderBase = colors.Border
-    val mediaColors = colors.media
-    val pillBackgroundBrush = remember(blurEnabled) {
-        val alpha = if (blurEnabled) 0.65f else 0.96f
-        Brush.verticalGradient(listOf(
-            Color(0xFF1C1C1E).copy(alpha = alpha),
-            Color(0xFF1C1C1E).copy(alpha = alpha)
-        ))
-    }
-
-    Row(
-        modifier = modifier
-            .focusProperties { canFocus = false }
-            .clickable(onClick = onExpand)
-            .semantics {
-                role = Role.Button
-                contentDescription = label
-            }
-            .padding(horizontal = NuvioTheme.spacing.hairline, vertical = NuvioTheme.spacing.xxs),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Box(
-            modifier = Modifier
-                .height(NuvioTheme.sizes.player.control)
-                .clip(pillShape)
-                .then(
-                    if (blurEnabled && hazeState != null) {
-                        Modifier.hazeEffect(state = hazeState) {
-                            blurRadius = 24.dp
-                            inputScale = HazeInputScale.Fixed(0.66f)
-                        }
-                    } else {
-                        Modifier
-                    }
-                )
-                .background(brush = pillBackgroundBrush, shape = pillShape)
-        ) {
-            Row(
-                modifier = Modifier
-                    .align(Alignment.CenterStart)
-                    .fillMaxHeight()
-                    .padding(start = 5.dp, end = 5.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(NuvioTheme.sizes.sidebar.leadingVisual),
-                    contentAlignment = Alignment.Center
-                ) {
-                    DrawerItemIcon(
-                        iconRes = iconRes,
-                        icon = icon,
-                        tint = NuvioTheme.colors.text.onOverlay,
-                        modifier = Modifier
-                            .size(NuvioTheme.sizes.sidebar.leadingVisual - NuvioTheme.spacing.md)
-                            .offset(y = (-0.5).dp)
-                    )
-                }
-
-                AnimatedVisibility(
-                    visible = !iconOnly,
-                    enter = expandHorizontally(
-                            animationSpec = tween(NuvioMotion.tokens.durations.fast, easing = FastOutSlowInEasing),
-                            expandFrom = Alignment.Start,
-                            clip = true
-                        ),
-                    exit = shrinkHorizontally(
-                            animationSpec = tween(NuvioMotion.tokens.durations.fast, easing = FastOutSlowInEasing),
-                            shrinkTowards = Alignment.Start,
-                            clip = true
-                        )
-                ) {
-                    Text(
-                        text = label,
-                        color = NuvioTheme.colors.text.onOverlay,
-                        style = androidx.tv.material3.MaterialTheme.typography.titleLarge.copy(
-                            lineHeight = 30.sp
-                        ),
-                        modifier = Modifier
-                            .padding(start = 9.dp, end = NuvioTheme.spacing.md - 5.dp)
-                            .offset(y = (-0.5).dp),
-                        maxLines = 1
-                    )
-                }
-            }
-        }
-    }
+    content()
 }
 
 private fun navigateToDrawerRoute(

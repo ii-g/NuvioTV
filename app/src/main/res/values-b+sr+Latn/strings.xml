@@ -1121,7 +1121,7 @@
     <string name="layout_hide_calendar">Sakrij kalendar</string>
     <string name="layout_hide_calendar_sub">Ukloni kalendar iz bočne trake.</string>
     <string name="layout_hide_floating_pill">Sakrij plutajući indikator</string>
-    <string name="layout_hide_floating_pill_sub">Sakrij plutajući indikator navigacije na početnom ekranu.</string>
+    <string name="layout_hide_floating_pill_sub">Sakrij plutajući indikator navigacije.</string>
     <string name="layout_modern_sidebar">Moderna bočna traka</string>
     <string name="layout_modern_sidebar_sub">Omogući plutajuću navigaciju u bočnoj traci.</string>
     <string name="layout_modern_sidebar_blur">Zamućenje moderne bočne trake</string>
