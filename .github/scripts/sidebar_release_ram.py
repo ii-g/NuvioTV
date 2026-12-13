@@ -112,7 +112,9 @@ def screenshot(label: str) -> None:
 
 def launch(package: str) -> int:
     adb("shell", "am", "force-stop", package)
-    output = adb("shell", "am", "start", "-W", "-n", f"{package}/{ALIAS}", timeout=60)
+    # Compare steady-state RAM without exercising the shared launch animation.
+    output = adb("shell", "am", "start", "-W", "-a", "android.intent.action.VIEW",
+                 "-n", f"{package}/{ALIAS}", timeout=60)
     startup = re.search(r"^TotalTime: (\d+)$", output, re.M)
     if "Status: ok" not in output or not startup:
         raise RuntimeError(f"Launch failed for {package}: {output}")
@@ -304,7 +306,8 @@ def main() -> None:
     print("\n".join(table), flush=True)
     with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
         summary.write("## Android TV 14 Release memory comparison\n\n" + "\n".join(table) + "\n\n")
-        summary.write(f"Median of {TRIALS} process launches per row, settling {SETTLE_SECONDS}s on Home.\n")
+        summary.write(f"Median of {TRIALS} launches per row, settling {SETTLE_SECONDS}s on Home. "
+                      "Both APKs skip the shared launch animation.\n")
         summary.write("\n".join(f"- Incomplete: {failure}" for failure in failures))
     if failures:
         raise SystemExit("\n".join(failures))

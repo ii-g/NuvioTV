@@ -13,27 +13,15 @@ concurrency:
 
 jobs:
   measure:
-    name: Compare PSS on Android TV 14 (${{ matrix.abi }})
-    strategy:
-      fail-fast: false
-      matrix:
-        abi: [x86, armeabi-v7a]
+    name: Compare Release RAM on Android TV 14 (ARMv7a APKs)
+    runs-on: ubuntu-24.04
     env:
-      MEASURE_ABI: ${{ matrix.abi }}
-    runs-on: ubuntu-latest
+      MEASURE_ABI: armeabi-v7a
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/download-artifact@v4
-        if: matrix.abi == 'x86'
-        with:
-          name: sidebar-release-ram-x86
-          github-token: ${{ github.token }}
-          run-id: 49096346447
-
       - name: Download the verified ARM APKs from build 133
-        if: matrix.abi == 'armeabi-v7a'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -55,15 +43,22 @@ jobs:
           target: android-tv
           arch: x86
           profile: tv_1080p
-          emulator-options: -no-window -noaudio -no-boot-anim -no-snapshot -feature -Vulkan -gpu swiftshader_indirect -cores 2 -memory 3072
+          emulator-options: -no-window -noaudio -no-boot-anim -no-snapshot -feature -Vulkan -gpu swangle -cores 2 -memory 4096
           disable-animations: false
           script: python3 -u .github/scripts/sidebar_release_ram.py
+
+      - name: Record runner diagnostics
+        if: failure()
+        run: |
+          mkdir -p perf-results
+          free -h > perf-results/runner-memory.txt
+          sudo dmesg | grep -Ei 'out of memory|oom|segfault|qemu' > perf-results/kernel-diagnostics.txt || true
 
       - name: Upload RAM readings and screenshots
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: sidebar-release-ram-results-${{ matrix.abi }}
+          name: sidebar-release-ram-results-arm-opengl
           path: perf-results/
           if-no-files-found: ignore
           retention-days: 7
