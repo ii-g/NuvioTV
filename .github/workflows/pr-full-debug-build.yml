@@ -23,7 +23,7 @@ jobs:
     timeout-minutes: 25
     env:
       FOCUS_ROLE: legacy-order
-      FOCUS_PACKAGE: com.nuvio.tv
+      FOCUS_PACKAGE: com.nuviodebug.com
       FOCUS_APK: sidebar-order.apk
 
     steps:
