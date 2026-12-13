@@ -19,20 +19,23 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        role: [control]
+        role: [published, dev]
     env:
       FOCUS_ROLE: ${{ matrix.role }}
       FOCUS_APK: focus-release.apk
-      FOCUS_PACKAGE: com.nuvio.tv.ramtest
 
     steps:
       - uses: actions/checkout@v4
 
-      - name: Download the dev control APK already verified in build 133
+      - name: Download the verified APK from build 137
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh api repos/ii-g/NuvioTV/actions/artifacts/16669562794/zip > "$FOCUS_APK"
+          artifact="nuvio-beta6-$FOCUS_ROLE-armeabi-v7a-focustest.apk"
+          id=$(gh api repos/ii-g/NuvioTV/actions/runs/49111610361/artifacts \
+            --jq ".artifacts[] | select(.name == \"$artifact\" and .expired == false) | .id")
+          test -n "$id"
+          gh api "repos/ii-g/NuvioTV/actions/artifacts/$id/zip" > "$FOCUS_APK"
           unzip -tq "$FOCUS_APK"
 
       - name: Enable KVM
