@@ -943,7 +943,8 @@ private fun ClassicImmersiveHeroBackdrop(
         HeroCarouselBackdrop(
             item = item,
             fullPage = true,
-            modifier = Modifier.fillMaxSize()
+            modifier = Modifier.fillMaxSize(),
+            sidebarBackdropVisible = { immersiveBackdropVisible.value }
         )
     }
 }

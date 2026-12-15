@@ -29,6 +29,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.foundation.Canvas
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.platform.LocalDensity
@@ -45,6 +46,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
@@ -52,6 +54,8 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -67,6 +71,7 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -78,6 +83,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.util.lerp as lerpFloat
@@ -101,6 +107,7 @@ import com.nuvio.tv.ui.util.rememberRawSvgPainter
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 
 // Independent implementation using measured reference geometry at 1920x1080.
@@ -124,16 +131,36 @@ internal fun Modifier.sidebarGlassSurface(
     referenceScale: Float,
     gpuMaterial: SidebarGpuMaterial?,
     translucentFallback: Boolean,
-    shadowOpacity: Float = 0.4f
+    shadowOpacity: Float = 0.4f,
+    backdropThumbnail: ImageBitmap? = null
 ): Modifier {
-    val tintOpacity = if (translucentFallback) 0.95f else 1f
-    val tint = Color(0xFF363638).copy(alpha = tintOpacity)
+    val tint = Color(0xFF363638)
     val rim = Color.White.copy(alpha = 0.08f)
+    val background = if (translucentFallback && backdropThumbnail != null) {
+        Modifier.drawWithCache {
+            val sourceSize = Size(backdropThumbnail.width.toFloat(), backdropThumbnail.height.toFloat())
+            val scale = ContentScale.Crop.computeScaleFactor(sourceSize, size)
+            val imageSize = IntSize(
+                (sourceSize.width * scale.scaleX).roundToInt(),
+                (sourceSize.height * scale.scaleY).roundToInt()
+            )
+            val imageOffset = IntOffset(
+                ((size.width - imageSize.width) / 2f).roundToInt(),
+                ((size.height - imageSize.height) / 2f).roundToInt()
+            )
+            onDrawBehind {
+                drawImage(backdropThumbnail, dstOffset = imageOffset, dstSize = imageSize, filterQuality = FilterQuality.Low)
+                drawRect(tint, alpha = 0.74f)
+            }
+        }
+    } else {
+        Modifier.background(tint.copy(alpha = if (translucentFallback) 0.95f else 1f), shape)
+    }
     return this
         .shadow((48 * referenceScale).dp, shape, clip = false,
             ambientColor = Color.Black.copy(alpha = shadowOpacity), spotColor = Color.Black.copy(alpha = shadowOpacity))
         .clip(shape)
-        .background(tint, shape)
+        .then(background)
         .sidebarGpuBackdrop(gpuMaterial)
         .border((referenceScale).dp, rim, shape)
 }
@@ -147,7 +174,8 @@ internal fun SidebarMorphSurface(
     opacity: Float,
     scale: Float,
     material: SidebarGpuMaterial?,
-    translucentFallback: Boolean = false
+    translucentFallback: Boolean = false,
+    backdropThumbnail: ImageBitmap? = null
 ) {
     Box(
         modifier = modifier
@@ -157,7 +185,7 @@ internal fun SidebarMorphSurface(
                 scaleY = scale
                 transformOrigin = TransformOrigin.Center
             }
-            .sidebarGlassSurface(shape, referenceScale, material, translucentFallback)
+            .sidebarGlassSurface(shape, referenceScale, material, translucentFallback, backdropThumbnail = backdropThumbnail)
     )
 }
 

@@ -69,9 +69,12 @@ import androidx.tv.material3.Text
 import com.nuvio.tv.ui.util.StableList
 import com.nuvio.tv.ui.util.recompositionHighlighter
 import coil3.compose.AsyncImage
+import coil3.compose.AsyncImagePainter
 import coil3.request.ImageRequest
 import coil3.request.colorSpace
 import coil3.request.crossfade
+import com.nuvio.tv.LocalSidebarBackdropRequest
+import com.nuvio.tv.ReportSidebarBackdrop
 import com.nuvio.tv.domain.model.MetaPreview
 import com.nuvio.tv.ui.util.contentTextDirection
 import com.nuvio.tv.ui.util.formatHeroRuntime
@@ -488,7 +491,8 @@ private fun HeroCarouselMetaDivider() {
 internal fun HeroCarouselBackdrop(
     item: MetaPreview,
     fullPage: Boolean,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    sidebarBackdropVisible: (() -> Boolean)? = null
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
@@ -515,6 +519,15 @@ internal fun HeroCarouselBackdrop(
     }
     val bgColor = NuvioTheme.colors.Background
     val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    val sidebarArtwork = if (sidebarBackdropVisible != null && LocalSidebarBackdropRequest.current != null) {
+        remember { mutableStateOf<ImageRequest?>(null) }
+    } else null
+    if (sidebarArtwork != null && sidebarBackdropVisible != null) {
+        ReportSidebarBackdrop(
+            artwork = { sidebarArtwork.value },
+            visible = { !backdropUrl.isNullOrBlank() && sidebarBackdropVisible() }
+        )
+    }
 
     Box(
         modifier = modifier
@@ -584,6 +597,9 @@ internal fun HeroCarouselBackdrop(
         AsyncImage(
             model = backgroundModel,
             contentDescription = null,
+            onSuccess = sidebarArtwork?.let { artwork ->
+                { state: AsyncImagePainter.State.Success -> artwork.value = state.result.request }
+            },
             modifier = Modifier.fillMaxSize(),
             contentScale = ContentScale.Crop,
             alignment = Alignment.TopCenter

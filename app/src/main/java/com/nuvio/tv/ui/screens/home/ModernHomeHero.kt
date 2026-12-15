@@ -54,6 +54,7 @@ import androidx.tv.material3.MaterialTheme
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import coil3.request.crossfade
+import com.nuvio.tv.ReportSidebarBackdrop
 import com.nuvio.tv.ui.util.LocalRecompositionHighlighterEnabled
 import com.nuvio.tv.ui.util.contentTextDirection
 import com.nuvio.tv.ui.util.recompositionHighlighter
@@ -383,6 +384,10 @@ internal fun ModernHeroMediaLayer(
     // Persistent 2-slot A/B ping-pong layers keep AsyncImagePainter alive across focus moves
     // and crossfade strictly inside graphicsLayer draw phase (0 painter teardowns, 0 black flashes).
     val slotController = remember { HeroBackdropSlotController<ImageRequest>(initialModel = imageModel) }
+    ReportSidebarBackdrop(
+        artwork = { slotController.loadedImageModel },
+        visible = { currentDisplayedBackdrop != null }
+    )
     val backdropBlend = remember { Animatable(0f) }
     LaunchedEffect(imageModel) {
         if (imageModel == null) return@LaunchedEffect
