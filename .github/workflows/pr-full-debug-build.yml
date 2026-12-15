@@ -1,10 +1,10 @@
-name: Verify the legacy sidebar order on Android TV
+name: Verify the cached sidebar backdrop on Android TV 10
 
 on:
   workflow_dispatch:
     inputs:
       build_run_id:
-        description: Run ID of the verified ARM 32-bit APK build
+        description: Run ID containing the x86 emulator APK
         required: true
         type: string
 
@@ -13,28 +13,28 @@ permissions:
   actions: read
 
 concurrency:
-  group: sidebar-order-check-${{ github.ref }}
+  group: sidebar-thumbnail-check-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   check:
-    name: Check the legacy menu order and Home shortcut
+    name: Verify that the sidebar follows cached artwork
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     env:
-      FOCUS_ROLE: legacy-order
+      FOCUS_ROLE: sidebar-thumbnail
       FOCUS_PACKAGE: com.nuviodebug.com
-      FOCUS_APK: sidebar-order.apk
+      FOCUS_APK: sidebar-thumbnail.apk
 
     steps:
       - uses: actions/checkout@v4
 
-      - name: Download the verified ARM 32-bit APK
+      - name: Download the x86 emulator APK
         env:
           GH_TOKEN: ${{ github.token }}
           BUILD_RUN_ID: ${{ inputs.build_run_id }}
         run: |
-          artifact=nuvio-sidebar-beta6-armeabi-v7a-login.apk
+          artifact=app-full-x86-debug.apk
           id=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN_ID/artifacts" \
             --jq ".artifacts[] | select(.name == \"$artifact\" and .expired == false) | .id")
           test -n "$id"
@@ -47,14 +47,14 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
 
-      - name: Verify order and focus with D-pad input
+      - name: Verify the backdrop on Android TV 10
         uses: reactivecircus/android-emulator-runner@v2
         with:
-          api-level: 34
+          api-level: 29
           target: android-tv
           arch: x86
           profile: tv_1080p
-          emulator-options: -no-window -noaudio -no-boot-anim -no-snapshot -feature -Vulkan -gpu swangle -cores 2 -memory 4096
+          emulator-options: -no-window -noaudio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -cores 2 -memory 4096
           disable-animations: false
           script: python3 -u .github/scripts/sidebar_focus_compare.py
 
@@ -62,7 +62,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: sidebar-order-samples
+          name: sidebar-thumbnail-samples
           path: focus-results/
           if-no-files-found: ignore
           retention-days: 7

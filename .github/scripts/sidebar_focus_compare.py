@@ -6,6 +6,7 @@ import os
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import re
+from statistics import median
 import struct
 import subprocess
 from threading import Event, Thread
@@ -216,11 +217,14 @@ def png(width: int, height: int, color: tuple[int, int, int]) -> bytes:
 
 
 POSTER = png(90, 135, (74, 103, 157))
+BACKDROPS = {"A": png(960, 540, (255, 15, 15)), "B": png(960, 540, (15, 15, 255))}
+BACKDROP_REQUESTS = {row: Event() for row in BACKDROPS}
 MANIFEST_URL = f"http://127.0.0.1:{FIXTURE_PORT}/manifest.json"
 CATALOGS = {
     f"focus-{row.lower()}": [
         {"id": f"focus:{row}:{item}", "type": "movie", "name": f"Focus {row} {item:02d}",
          "poster": f"http://127.0.0.1:{FIXTURE_PORT}/poster.png", "posterShape": "poster",
+         "background": f"http://127.0.0.1:{FIXTURE_PORT}/backdrop-{row}.png",
          "description": "Local focus comparison fixture"}
         for item in range(1, 13)
     ]
@@ -249,6 +253,9 @@ class FixtureHandler(BaseHTTPRequestHandler):
                                           if item["id"] == item_id), None)})
         elif path == "/poster.png":
             self.send_content(POSTER, "image/png")
+        elif path.startswith("/backdrop-") and (row := path.removeprefix("/backdrop-").removesuffix(".png")) in BACKDROPS:
+            self.send_content(BACKDROPS[row], "image/png")
+            BACKDROP_REQUESTS[row].set()
         else:
             self.send_error(404)
 
@@ -259,6 +266,7 @@ class FixtureHandler(BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "public, max-age=3600")
         self.end_headers()
         self.wfile.write(data)
 
@@ -394,6 +402,51 @@ def verify_legacy_order() -> dict:
     raise RuntimeError(f"Reselecting Home did not scroll away from the lower row: {after}")
 
 
+def configure_thumbnail_sidebar() -> None:
+    open_sidebar_settings()
+    if not toggle_state("Modern Sidebar"):
+        click_label("Modern Sidebar")
+        launch(PACKAGE)
+        time.sleep(6)
+        open_sidebar_settings()
+    if not toggle_state("Modern Sidebar Blur"):
+        click_label("Modern Sidebar Blur")
+    if not toggle_state("Modern Sidebar Blur"):
+        raise RuntimeError("Could not enable the backdrop setting")
+
+
+def menu_background_pixel() -> tuple[int, int, int]:
+    frame = subprocess.run(["adb", "exec-out", "screencap"], capture_output=True, check=True, timeout=15).stdout
+    width, height, fmt = struct.unpack_from("<III", frame)
+    header = len(frame) - width * height * 4
+    if fmt not in (1, 2) or header not in (12, 16):
+        raise RuntimeError(f"Unexpected screenshot format {fmt} at {width}x{height} ({header})")
+    # Sample the gap between the profile header and the first menu option.
+    samples = [header + 4 * (y * width + x)
+               for y in range(int(height * .114), int(height * .144), 2)
+               for x in range(int(width * .06), int(width * .15), 2)]
+    return tuple(int(median(frame[pixel + channel] for pixel in samples)) for channel in range(3))
+
+
+def verify_sidebar_thumbnail() -> dict:
+    result = {}
+    for row, dominant in (("A", 0), ("B", 2)):
+        focus_card(row, 1)
+        if not BACKDROP_REQUESTS[row].wait(12):
+            raise RuntimeError(f"The fixture backdrop {row} was never loaded")
+        time.sleep(2)
+        adb("shell", "input", "keyevent", "--longpress", "KEYCODE_BACK")
+        wait_for_label("Settings")
+        time.sleep(1.2)
+        pixel = menu_background_pixel()
+        screenshot(f"sidebar-thumbnail-{row.lower()}")
+        print(f"THUMBNAIL_SAMPLE {row} {pixel}", flush=True)
+        if pixel[dominant] - max(color for channel, color in enumerate(pixel) if channel != dominant) < 26:
+            raise RuntimeError(f"The sidebar did not display the tint of fixture {row}: {pixel}")
+        result[row] = pixel
+    return result
+
+
 def main() -> None:
     apk = os.environ["FOCUS_APK"]
     role = os.environ["FOCUS_ROLE"]
@@ -409,10 +462,16 @@ def main() -> None:
             launch(PACKAGE)
             time.sleep(6)
             dismiss_onboarding()
-            configure_legacy_sidebar()
+            if role == "sidebar-thumbnail":
+                configure_thumbnail_sidebar()
+            else:
+                configure_legacy_sidebar()
             launch(PACKAGE)
             install_fixture()
-            if role == "legacy-order":
+            if role == "sidebar-thumbnail":
+                order_result = verify_sidebar_thumbnail()
+                print("THUMBNAIL_RESULT " + json.dumps(order_result), flush=True)
+            elif role == "legacy-order":
                 order_result = verify_legacy_order()
                 print("ORDER_RESULT " + json.dumps(order_result), flush=True)
             else:
@@ -444,7 +503,9 @@ def main() -> None:
     (RESULTS / "summary.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
     with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
         summary.write(f"## Sidebar exit focus on {role}\n\n")
-        if order_result:
+        if order_result and role == "sidebar-thumbnail":
+            summary.write("- The expanded sidebar reflected both cached test backdrops.\n")
+        elif order_result:
             summary.write("- First-to-last destinations: " + ", ".join(order_result["order"]) + "\n")
             summary.write("- Remote focus: Home → Search → Home\n")
             summary.write("- Selecting Home returned the screen to the top.\n")
