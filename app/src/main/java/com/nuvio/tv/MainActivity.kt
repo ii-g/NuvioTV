@@ -129,7 +129,6 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.lifecycleScope
 import androidx.metrics.performance.JankStats
 import androidx.metrics.performance.PerformanceMetricsState
-import coil3.request.ImageRequest
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
@@ -2452,12 +2451,6 @@ private fun ModernSidebarScaffold(
             surfaceAnimationVisible || pendingContentFocusTransfer
         )
     val translucentFallback = modernSidebarBlurEnabled && !supportsModernSidebarBlur
-    val sidebarArtwork = if (translucentFallback && currentRoute == Screen.Home.route) {
-        remember(activeProfileId) { mutableStateOf<ImageRequest?>(null) }
-    } else null
-    val backdropThumbnail = rememberSidebarBackdropThumbnail(
-        sidebarArtwork.takeIf { surfaceVisible || pickerAnimating }
-    )
     val gpuMaterialActive = modernSidebarBlurEnabled && supportsModernSidebarBlur && showSidebar && !profilePinVisible &&
         (surfaceVisible || pickerAnimating)
     val gpuMaterial = rememberSidebarGpuMaterial(
@@ -2614,8 +2607,7 @@ private fun ModernSidebarScaffold(
         ) {
             CompositionLocalProvider(
                 LocalSidebarExpanded provides (isSidebarExpanded || profileOverlayOwnsFocus || pendingContentFocusTransfer),
-                LocalContentFocusRequester provides contentFocusRequester,
-                LocalSidebarBackdropRequest provides sidebarArtwork
+                LocalContentFocusRequester provides contentFocusRequester
             ) {
                 NuvioNavHost(
                     navController = navController,
@@ -2676,8 +2668,7 @@ private fun ModernSidebarScaffold(
                         opacity = materialOpacity,
                         scale = visualScale,
                         material = gpuMaterial,
-                        translucentFallback = translucentFallback,
-                        backdropThumbnail = backdropThumbnail?.value
+                        translucentFallback = translucentFallback
                     )
                     Box(
                         modifier = Modifier.fillMaxSize().clip(glassShape)
@@ -2846,8 +2837,7 @@ private fun ModernSidebarScaffold(
                         referenceScale = glassUnit,
                         gpuMaterial = gpuMaterial,
                         translucentFallback = translucentFallback,
-                        shadowOpacity = .2f,
-                        backdropThumbnail = backdropThumbnail?.value
+                        shadowOpacity = .2f
                     )
                 )
                 SidebarProfilePicker(
