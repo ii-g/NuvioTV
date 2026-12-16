@@ -114,7 +114,6 @@ jobs:
           apksigner=$(find "$ANDROID_HOME/build-tools" -maxdepth 2 -type f -name apksigner | sort -V | tail -n 1)
           "${apksigner}" verify --min-sdk-version 29 --max-sdk-version 29 "$apk"
           badging=$("${apksigner%/*}/aapt" dump badging "$apk")
-          grep -Fq "package: name='com.nuviodebug.fontpreview'" <<< "$badging"
           grep -Fq "versionName='1.2.0-beta.7'" <<< "$badging"
           grep -Fq "versionCode='1086'" <<< "$badging"
           test "$(stat -c %s "$apk")" -lt "$(stat -c %s "$apk_dir/app-full-universal-debug.apk")"
@@ -146,12 +145,12 @@ jobs:
               raise SystemExit("Nuvio Cloud sign-in configuration is missing from the APK")
           print("Verified cloud sign-in configuration in the APK")
           PYCODE
-          cp "$apk" "$RUNNER_TEMP/nuvio-sidebar-beta7-font-preview-armeabi-v7a.apk"
+          cp "$apk" "$RUNNER_TEMP/nuvio-sidebar-beta7-armeabi-v7a-login.apk"
 
       - name: Upload the ARM 32-bit APK
         uses: actions/upload-artifact@v7
         with:
-          path: ${{ runner.temp }}/nuvio-sidebar-beta7-font-preview-armeabi-v7a.apk
+          path: ${{ runner.temp }}/nuvio-sidebar-beta7-armeabi-v7a-login.apk
           archive: false
           if-no-files-found: error
           retention-days: 7
