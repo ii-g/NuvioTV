@@ -10,8 +10,8 @@ import subprocess
 import time
 from xml.etree import ElementTree
 
-PACKAGE = "com.nuvio.tv.ramtest"
-ALIAS = "com.nuvio.tv.launcher.AppIconDefault"
+PACKAGE = "com.nuvio.tv"
+CPU_SAMPLES = 10
 RESULTS = Path("perf-results")
 RESULTS.mkdir(exist_ok=True)
 TRIALS = 3
@@ -112,9 +112,13 @@ def screenshot(label: str) -> None:
 
 def launch(package: str) -> None:
     adb("shell", "am", "force-stop", package)
-    # Compare steady-state RAM without exercising the shared launch animation.
+    component = adb("shell", "cmd", "package", "resolve-activity", "--brief",
+                    "-a", "android.intent.action.MAIN", "-c",
+                    "android.intent.category.LEANBACK_LAUNCHER", package).splitlines()[-1]
+    if not component.startswith(package + "/"):
+        raise RuntimeError(f"No TV launcher for {package}: {component}")
     output = adb("shell", "am", "start", "-W", "-a", "android.intent.action.VIEW",
-                 "-n", f"{package}/{ALIAS}", timeout=60)
+                 "-n", component, timeout=60)
     if "Status: ok" not in output:
         raise RuntimeError(f"Launch failed for {package}: {output}")
 
@@ -205,6 +209,56 @@ def sample_ram(label: str) -> dict:
     }
 
 
+def sample_cpu(label: str, navigate: bool) -> float:
+    pid = adb("shell", "pidof", "-s", PACKAGE)
+    if not pid.isdecimal():
+        raise RuntimeError(f"Could not resolve PID for {label}")
+    with subprocess.Popen(
+        ["adb", "shell", "top", "-b", "-d", "1", "-n", str(CPU_SAMPLES + 1), "-p", pid],
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+    ) as monitor:
+        try:
+            if navigate:
+                start = time.monotonic()
+                for index in range(16):
+                    time.sleep(max(0, start + 0.6 * (index + 1) - time.monotonic()))
+                    key("KEYCODE_DPAD_DOWN" if index % 2 == 0 else "KEYCODE_DPAD_UP")
+            output, _ = monitor.communicate(timeout=20)
+        except (RuntimeError, subprocess.SubprocessError):
+            monitor.kill()
+            monitor.communicate()
+            raise
+    (RESULTS / f"{label}.top.txt").write_text(output, encoding="utf-8")
+    samples = []
+    cpu_column = None
+    for line in output.splitlines():
+        columns = line.split()
+        header = line.replace("[", " ").replace("]", " ").split()
+        if header and header[0] == "PID" and "%CPU" in header:
+            cpu_column = header.index("%CPU")
+        elif cpu_column is not None and len(columns) > cpu_column and columns[0] == pid:
+            samples.append(float(columns[cpu_column].rstrip("%")))
+    if len(samples) != CPU_SAMPLES + 1 or adb("shell", "pidof", "-s", PACKAGE) != pid:
+        raise RuntimeError(f"Incomplete CPU samples for {label}: {len(samples)}")
+    return statistics.mean(samples[1:])
+
+
+def sample_navigation(label: str) -> dict:
+    adb("shell", "dumpsys", "gfxinfo", PACKAGE, "reset")
+    cpu = sample_cpu(label, navigate=True)
+    output = adb("shell", "dumpsys", "gfxinfo", PACKAGE)
+    (RESULTS / f"{label}.gfxinfo.txt").write_text(output, encoding="utf-8")
+    frames = re.search(r"Total frames rendered: (\d+)", output)
+    jank = re.search(r"^Janky frames: \d+ \(([\d.]+)%\)", output, re.M)
+    p95 = re.search(r"^95th percentile: ([\d.]+)ms", output, re.M)
+    return {
+        "navigation_cpu_percent_one_core": cpu,
+        "navigation_frames": int(frames[1]) if frames else None,
+        "navigation_jank_pct": float(jank[1]) if jank else None,
+        "navigation_p95_ms": float(p95[1]) if p95 else None,
+    }
+
+
 def measure(variant: str) -> dict:
     runs = []
     for trial in range(1, TRIALS + 1):
@@ -214,6 +268,7 @@ def measure(variant: str) -> dict:
         time.sleep(SETTLE_SECONDS)
         foreground(PACKAGE)
         home = sample_ram(f"{label}-home")
+        idle_cpu = sample_cpu(f"{label}-idle", navigate=False)
         if trial == 1:
             screenshot(f"{variant}-home")
         open_sidebar()
@@ -225,8 +280,8 @@ def measure(variant: str) -> dict:
         row = {
             "home_pss_mib": home["pss_mib"],
             "open_pss_mib": opened["pss_mib"],
-            "home_graphics_mib": home["graphics_mib"],
-            "open_graphics_mib": opened["graphics_mib"],
+            "idle_cpu_percent_one_core": idle_cpu,
+            **sample_navigation(f"{label}-navigation"),
         }
         runs.append(row)
         print(f"TRIAL {label} {json.dumps(row)}", flush=True)
@@ -254,15 +309,13 @@ def main() -> None:
     rows = []
     failures = []
     builds = {
-        "base": [("official-sidebar-off", False, False)],
+        "base": [("official", None, False)],
         "menu": [
             ("menu-sidebar-off", False, False),
             ("menu-blur-off", True, False),
             ("menu-blur-on", True, True),
         ],
     }
-    if os.environ.get("MEASURE_SCOPE") == "blur":
-        builds = {"menu": builds["menu"][1:]}
     for build, cases in builds.items():
         installed = False
         try:
@@ -275,7 +328,8 @@ def main() -> None:
                 try:
                     launch(PACKAGE)
                     time.sleep(6)
-                    configure_sidebar(modern, blur)
+                    if modern is not None:
+                        configure_sidebar(modern, blur)
                     row = measure(variant)
                     rows.append(row)
                     print(f"RESULT {json.dumps(row)}", flush=True)
@@ -302,8 +356,8 @@ def main() -> None:
     result = {"device": device, "results": rows, "failures": failures}
     (RESULTS / "summary.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
     table = [
-        "| Release configuration | Home PSS MiB | Open sidebar PSS MiB | Home graphics MiB | Open sidebar graphics MiB |",
-        "|---|---:|---:|---:|---:|",
+        "| Release configuration | Home PSS MiB | Open sidebar PSS MiB | Idle CPU % | Navigation CPU % | Frames | Janky frames % | P95 frame ms |",
+        "|---|---:|---:|---:|---:|---:|---:|---:|",
     ]
     for row in rows:
         values = " | ".join("—" if value is None else f"{value:.2f}" for value in row["median"].values())
@@ -312,7 +366,7 @@ def main() -> None:
     with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
         summary.write("## Android TV 14 Release memory comparison\n\n" + "\n".join(table) + "\n\n")
         summary.write(f"Median of {TRIALS} launches per row, settling {SETTLE_SECONDS}s on Home. "
-                      "Both APKs skip the shared launch animation.\n")
+                      "Guest mode. CPU is relative to one core. Both APKs skip the shared launch animation.\n")
         summary.write("\n".join(f"- Incomplete: {failure}" for failure in failures))
     if failures:
         raise SystemExit("\n".join(failures))

@@ -1,43 +1,71 @@
-name: Compare sidebar RAM in Release
+name: Compare official and modern sidebar Release
 
 on:
   workflow_dispatch:
 
 permissions:
   contents: read
-  actions: read
-
-concurrency:
-  group: sidebar-release-ram-${{ github.ref }}
-  cancel-in-progress: true
 
 jobs:
-  measure:
-    name: Compare Release RAM on Android TV 14 (ARMv7a APKs)
+  compare:
     runs-on: ubuntu-24.04
+    timeout-minutes: 65
     env:
-      MEASURE_ABI: armeabi-v7a
-      MEASURE_SCOPE: blur
-    timeout-minutes: 30
+      MENU_SHA: 618f668a6845ab899de165b66a8f8d92c6ae6a89
+      CI_USE_DEBUG_SIGNING: "true"
     steps:
       - uses: actions/checkout@v4
-
-      - name: Download the verified ARM APKs from build 133
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.MENU_SHA }}
+          path: menu-source
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+      - name: Download the published Nuvio beta.7 Release x86 APK
         run: |
-          gh api repos/ii-g/NuvioTV/actions/artifacts/16669562794/zip > base.apk
-          gh api repos/ii-g/NuvioTV/actions/artifacts/16669922162/zip > menu.apk
-          unzip -tq base.apk
-          unzip -tq menu.apk
-
+          curl --fail --location --retry 3 --output base.apk \
+            https://github.com/NuvioMedia/NuvioTV/releases/download/1.2.0-beta.7/app-full-x86-release.apk
+          echo 'a0e937572eede67d9d239ec7023cfe80aa18443a9655f7de408bcb161a094991  base.apk' | sha256sum -c -
+      - name: Build the pinned beta.7 sidebar source in Release
+        working-directory: menu-source
+        run: |
+          test "$(git rev-parse HEAD)" = "$MENU_SHA"
+          # Published public client configuration, used for the same guest flow.
+          cat > local.properties <<'EOF'
+          NUVIO_SUPABASE_URL=https://api.nuvio.tv
+          NUVIO_SUPABASE_ANON_KEY=sb_publishable_1Clq8rlTVACkdcZuqr6_AD__xUUC_EN
+          EOF
+          python3 native/usenet/scripts/fetch_prebuilts.py
+          python3 native/usenet/scripts/check_prebuilts.py
+          ./gradlew :app:assembleFullRelease --no-daemon --stacktrace
+          cp app/build/outputs/apk/full/release/app-full-x86-release.apk ../menu.apk
+      - name: Verify version, architecture and Release mode
+        run: |
+          apksigner=$(find "$ANDROID_HOME/build-tools" -maxdepth 2 -type f -name apksigner | sort -V | tail -n 1)
+          for apk in base.apk menu.apk; do
+            native_abis=$(unzip -Z1 "$apk" | awk -F/ '$1 == "lib" && $NF ~ /\.so$/ {print $2}' | sort -u)
+            test "$native_abis" = x86
+            "$apksigner" verify --min-sdk-version 34 --max-sdk-version 34 "$apk"
+            badging=$("${apksigner%/*}/aapt" dump badging "$apk")
+            grep -Fq "name='com.nuvio.tv'" <<< "$badging"
+            grep -Fq "versionCode='1086'" <<< "$badging"
+            grep -Fq "versionName='1.2.0-beta.7'" <<< "$badging"
+            if grep -q '^application-debuggable' <<< "$badging"; then
+              echo "Unexpected debuggable APK: $apk"
+              exit 1
+            fi
+            stat -c '%n %s bytes' "$apk"
+          done
+          sha256sum base.apk menu.apk
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-
-      - name: Measure three launches per setting on one TV emulator
+      - name: Compare RAM, navigation CPU and frame timing on Android TV 14
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 34
@@ -47,19 +75,11 @@ jobs:
           emulator-options: -no-window -noaudio -no-boot-anim -no-snapshot -feature -Vulkan -gpu swangle -cores 2 -memory 4096
           disable-animations: false
           script: python3 -u .github/scripts/sidebar_release_ram.py
-
-      - name: Record runner diagnostics
-        if: failure()
-        run: |
-          mkdir -p perf-results
-          free -h > perf-results/runner-memory.txt
-          sudo dmesg | grep -Ei 'out of memory|oom|segfault|qemu' > perf-results/kernel-diagnostics.txt || true
-
-      - name: Upload RAM readings and screenshots
+      - name: Upload measurements and screenshots
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: sidebar-release-ram-results-blur
+          name: official-vs-modern-sidebar-release
           path: perf-results/
           if-no-files-found: ignore
-          retention-days: 7
+          retention-days: 14
