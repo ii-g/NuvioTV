@@ -71,6 +71,7 @@ import com.nuvio.tv.ui.screens.home.contentId
 import com.nuvio.tv.ui.screens.home.contentType
 import com.nuvio.tv.ui.screens.account.AuthQrSignInScreen
 import com.nuvio.tv.ui.screens.cast.CastDetailScreen
+import com.nuvio.tv.ui.screens.profile.AddProfileScreen
 import com.nuvio.tv.ui.screens.profile.ProfileSelectionMode
 import com.nuvio.tv.ui.screens.profile.ProfileSelectionScreen
 import com.nuvio.tv.ui.screens.tmdb.TmdbEntityBrowseScreen
@@ -81,7 +82,8 @@ fun NuvioNavHost(
     navController: NavHostController,
     startDestination: String = Screen.Home.route,
     hideBuiltInHeaders: Boolean = false,
-    discoverIsRoot: Boolean = false
+    discoverIsRoot: Boolean = false,
+    immediateRootRoutes: Set<String> = emptySet()
 ) {
     PlaybackAvailabilityProvider {
         // The NavController keeps its back stack ViewModels in the store of the owner it is
@@ -93,7 +95,7 @@ fun NuvioNavHost(
                 LocalBackgroundTrailerController.current?.let { controller ->
                     BackgroundTrailerLayer(controller = controller)
                 }
-                PlaybackNavHost(navController, startDestination, hideBuiltInHeaders, discoverIsRoot)
+                PlaybackNavHost(navController, startDestination, hideBuiltInHeaders, discoverIsRoot, immediateRootRoutes)
             }
         }
     }
@@ -119,7 +121,8 @@ private fun PlaybackNavHost(
     navController: NavHostController,
     startDestination: String,
     hideBuiltInHeaders: Boolean,
-    discoverIsRoot: Boolean
+    discoverIsRoot: Boolean,
+    immediateRootRoutes: Set<String>
 ) {
     val playbackAvailability = LocalPlaybackAvailability.current
     val context = LocalContext.current
@@ -130,6 +133,9 @@ private fun PlaybackNavHost(
             controller.isRenderingFor(HOME_HERO_TRAILER_OWNER) &&
             !controller.isPinned(HOME_HERO_TRAILER_OWNER)
     }
+
+    fun immediateRootChange(from: String, to: String): Boolean =
+        from != to && from in immediateRootRoutes && to in immediateRootRoutes
 
     fun isStreamToPlayer(from: String, to: String): Boolean {
         return from.startsWith("stream/") && to.startsWith("player/")
@@ -168,7 +174,7 @@ private fun PlaybackNavHost(
             val isAutoPlayNav = targetState.arguments
                 ?.getString("autoPlayNav")
                 ?.toBooleanStrictOrNull() == true
-            if (isStreamToPlayer(from, to) && isAutoPlayNav) {
+            if (immediateRootChange(from, to) || (isStreamToPlayer(from, to) && isAutoPlayNav)) {
                 EnterTransition.None
             } else {
                 fadeIn(animationSpec = tween(NuvioMotion.tokens.durations.medium))
@@ -180,7 +186,7 @@ private fun PlaybackNavHost(
             val isAutoPlayNav = targetState.arguments
                 ?.getString("autoPlayNav")
                 ?.toBooleanStrictOrNull() == true
-            if (isStreamToPlayer(from, to) && isAutoPlayNav) {
+            if (immediateRootChange(from, to) || (isStreamToPlayer(from, to) && isAutoPlayNav)) {
                 ExitTransition.None
             } else if (isLeavingFramedHeroTrailer()) {
                 fadeOut(animationSpec = tween(NuvioMotion.tokens.durations.medium), targetAlpha = 1f)
@@ -194,7 +200,7 @@ private fun PlaybackNavHost(
             val isAutoPlayNav = initialState.arguments
                 ?.getString("autoPlayNav")
                 ?.toBooleanStrictOrNull() == true
-            if (isPlayerToStream(from, to) && isAutoPlayNav) {
+            if (immediateRootChange(from, to) || (isPlayerToStream(from, to) && isAutoPlayNav)) {
                 EnterTransition.None
             } else {
                 fadeIn(animationSpec = tween(NuvioMotion.tokens.durations.medium))
@@ -206,7 +212,7 @@ private fun PlaybackNavHost(
             val isAutoPlayNav = initialState.arguments
                 ?.getString("autoPlayNav")
                 ?.toBooleanStrictOrNull() == true
-            if (isPlayerToStream(from, to) && isAutoPlayNav) {
+            if (immediateRootChange(from, to) || (isPlayerToStream(from, to) && isAutoPlayNav)) {
                 ExitTransition.None
             } else {
                 fadeOut(animationSpec = tween(NuvioMotion.tokens.durations.medium))
@@ -1331,7 +1337,7 @@ private fun PlaybackNavHost(
 
         rootComposable(Screen.Discover.route, withInset = discoverIsRoot) {
             DiscoverScreen(
-                showBuiltInHeader = !hideBuiltInHeaders,
+                showBuiltInHeader = !hideBuiltInHeaders || !discoverIsRoot,
                 onNavigateToDetail = { itemId, itemType, addonBaseUrl ->
                     val heroBackdrop = HeroBackdropState.consumeAndClear()
                     navController.navigate(
@@ -1439,6 +1445,14 @@ private fun PlaybackNavHost(
             )
         }
 
+        composable(Screen.AddProfile.route) {
+            AddProfileScreen(onClose = {
+                if (navController.currentDestination?.route == Screen.AddProfile.route) {
+                    navController.popBackStack()
+                }
+            })
+        }
+
         composable(Screen.Tracking.route) {
             TrackingSettingsScreen(
                 onBackPress = { navController.popBackStack() }
@@ -1491,7 +1505,6 @@ private fun PlaybackNavHost(
 
         composable(Screen.AddonManager.route) {
             AddonManagerScreen(
-                showBuiltInHeader = !hideBuiltInHeaders,
                 onBackPress = { navController.popBackStack() }
             )
         }
