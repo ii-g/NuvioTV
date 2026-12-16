@@ -477,6 +477,8 @@ private fun GlassNavigationItem(
     } else {
         Modifier.background(rowBackground, shape)
     }
+    val currentLabelSize = 25f * referenceScale
+    val previewLabelSize = (32f * referenceScale).coerceAtMost(NuvioTheme.textStyles.nav.fontSize.value)
     // Use a stable 336-unit focus slot and paint the actual capsule ourselves.
     // The idle 320-unit row is inset by 8 on each side; content stays aligned.
     val horizontalInset = (if (active) 0f else 8f) * referenceScale
@@ -532,7 +534,7 @@ private fun GlassNavigationItem(
             Text(
                 text = label,
                 color = rowInk,
-                fontSize = (25 * referenceScale).sp,
+                fontSize = maxOf(currentLabelSize, previewLabelSize).sp,
                 fontWeight = if (active) FontWeight.Medium else FontWeight.Normal,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
