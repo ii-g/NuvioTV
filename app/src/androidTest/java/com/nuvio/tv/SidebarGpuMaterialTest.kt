@@ -38,6 +38,8 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.assertHasNoClickAction
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -64,6 +66,7 @@ import com.nuvio.tv.sidebar.render.sidebarGpuBackdrop
 import com.nuvio.tv.sidebar.render.sidebarGpuSource
 import com.nuvio.tv.ui.membership.LocalMemberAccess
 import com.nuvio.tv.ui.screens.profile.CreateProfileOverlay
+import com.nuvio.tv.ui.screens.settings.LayoutSettingsEvent
 import com.nuvio.tv.ui.screens.settings.LayoutSettingsUiState
 import com.nuvio.tv.ui.screens.settings.LayoutSidebarSection
 import com.nuvio.tv.ui.theme.NuvioTheme
@@ -590,22 +593,26 @@ class SidebarGpuMaterialTest {
     }
 
     @Test @SdkSuppress(maxSdkVersion = 30)
-    fun savedBlurSettingKeepsTranslucentFallbackWithoutShowingSwitchOnOlderAndroid() {
+    fun legacySidebarStartsTranslucentAndSwitchControlsBackground() {
         val initialSettings = LayoutSettingsUiState(modernSidebarEnabled = true)
-        val savedBlurEnabled = mutableStateOf(initialSettings.modernSidebarBlurEnabled)
+        val backgroundEffectEnabled = mutableStateOf(initialSettings.modernSidebarBlurEnabled)
         compose.setContent {
             NuvioTheme {
-                val material = rememberSidebarGpuMaterial(savedBlurEnabled.value, 90f)
+                val material = rememberSidebarGpuMaterial(backgroundEffectEnabled.value, 90f)
                 SideEffect { assertNull(material) }
                 Column {
-                    LayoutSidebarSection(initialSettings.copy(modernSidebarBlurEnabled = savedBlurEnabled.value)) {}
+                    LayoutSidebarSection(initialSettings.copy(modernSidebarBlurEnabled = backgroundEffectEnabled.value)) { event ->
+                        if (event is LayoutSettingsEvent.SetModernSidebarBlurEnabled) {
+                            backgroundEffectEnabled.value = event.enabled
+                        }
+                    }
                     Box(Modifier.size(100.dp).background(Color.White).testTag("fallbackSurface")) {
                         Box(
                             Modifier.fillMaxSize().sidebarGlassSurface(
                                 shape = RoundedCornerShape(12.dp),
                                 referenceScale = .5f,
                                 gpuMaterial = material,
-                                translucentFallback = savedBlurEnabled.value,
+                                translucentFallback = backgroundEffectEnabled.value,
                                 shadowOpacity = 0f
                             )
                         )
@@ -623,13 +630,18 @@ class SidebarGpuMaterialTest {
 
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val toggle = compose.onNodeWithText(context.getString(R.string.layout_modern_sidebar_blur))
+        compose.onNodeWithText(context.getString(R.string.layout_modern_sidebar_translucent_background_sub)).assertExists()
         val tint = Color(0xFF363638)
         val translucent = tint.copy(alpha = .95f).compositeOver(Color.White)
-        toggle.assertDoesNotExist()
+        toggle.assertIsOn()
+        assertSurfaceColor(translucent)
+
+        toggle.performSemanticsAction(SemanticsActions.OnClick)
+        toggle.assertIsOff()
         assertSurfaceColor(tint)
 
-        compose.runOnIdle { savedBlurEnabled.value = true }
-        toggle.assertDoesNotExist()
+        toggle.performSemanticsAction(SemanticsActions.OnClick)
+        toggle.assertIsOn()
         assertSurfaceColor(translucent)
     }
 

@@ -228,14 +228,17 @@ internal fun LayoutSidebarSection(
         onToggle = { onEvent(LayoutSettingsEvent.SetModernSidebarEnabled(!uiState.modernSidebarEnabled)) }
     )
     if (uiState.modernSidebarEnabled) {
-        if (supportsModernSidebarBlur) {
-            SettingsToggleRow(
-                title = stringResource(R.string.layout_modern_sidebar_blur),
-                subtitle = stringResource(R.string.layout_modern_sidebar_blur_sub),
-                checked = uiState.modernSidebarBlurEnabled,
-                onToggle = { onEvent(LayoutSettingsEvent.SetModernSidebarBlurEnabled(!uiState.modernSidebarBlurEnabled)) }
-            )
+        val backgroundSubtitle = if (supportsModernSidebarBlur) {
+            R.string.layout_modern_sidebar_blur_sub
+        } else {
+            R.string.layout_modern_sidebar_translucent_background_sub
         }
+        SettingsToggleRow(
+            title = stringResource(R.string.layout_modern_sidebar_blur),
+            subtitle = stringResource(backgroundSubtitle),
+            checked = uiState.modernSidebarBlurEnabled,
+            onToggle = { onEvent(LayoutSettingsEvent.SetModernSidebarBlurEnabled(!uiState.modernSidebarBlurEnabled)) }
+        )
         SettingsToggleRow(
             title = stringResource(R.string.layout_hide_floating_pill),
             subtitle = stringResource(R.string.layout_hide_floating_pill_sub),
