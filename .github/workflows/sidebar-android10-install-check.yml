@@ -1,0 +1,107 @@
+name: Sidebar legacy transparency runtime test
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  runtime-test:
+    name: Android TV 10 sidebar transparency
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+
+      - name: Prepare local properties
+        env:
+          LOCAL_PROPERTIES_BASE64: ${{ secrets.LOCAL_PROPERTIES_BASE64 }}
+          LOCAL_DEV_PROPERTIES_BASE64: ${{ secrets.LOCAL_DEV_PROPERTIES_BASE64 }}
+        run: |
+          if [ -n "$LOCAL_PROPERTIES_BASE64" ]; then
+            printf '%s' "$LOCAL_PROPERTIES_BASE64" | base64 --decode > local.properties
+          else
+            touch local.properties
+          fi
+
+          if [ -n "$LOCAL_DEV_PROPERTIES_BASE64" ]; then
+            printf '%s' "$LOCAL_DEV_PROPERTIES_BASE64" | base64 --decode > local.dev.properties
+          else
+            touch local.dev.properties
+          fi
+
+      - name: Prepare CI signing config
+        run: |
+          keytool -genkeypair \
+            -v \
+            -keystore "$RUNNER_TEMP/ci-debug.jks" \
+            -storepass android \
+            -alias androiddebugkey \
+            -keypass android \
+            -dname "CN=Android Debug,O=Android,C=US" \
+            -keyalg RSA \
+            -keysize 2048 \
+            -validity 10000
+
+          {
+            echo "NUVIO_RELEASE_STORE_FILE=$RUNNER_TEMP/ci-debug.jks"
+            echo "NUVIO_RELEASE_KEY_ALIAS=androiddebugkey"
+            echo "NUVIO_RELEASE_KEY_PASSWORD=android"
+            echo "NUVIO_RELEASE_STORE_PASSWORD=android"
+          } >> "$GITHUB_ENV"
+
+      - name: Verify Usenet Android sidecars
+        run: |
+          python3 -m unittest discover -s tests -p 'usenet_prebuilts_test.py'
+          python3 native/usenet/scripts/fetch_prebuilts.py
+          python3 native/usenet/scripts/check_prebuilts.py
+
+      - name: Assemble app and test APKs
+        run: ./gradlew :sidebar-renderer:testDebugUnitTest :app:assembleFullDebug :app:assembleFullDebugAndroidTest :sidebar-renderer:compileDebugAndroidTestKotlin
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Test transparency on Android TV 10 (API 29)
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 29
+          target: android-tv
+          arch: x86
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+          script: |
+            bash -euo pipefail <<'SH'
+            test "$(adb shell getprop ro.build.version.sdk | tr -d '\r')" = 29
+            echo "Android TV device: $(adb shell getprop ro.product.model)"
+            echo "Android release: $(adb shell getprop ro.build.version.release)"
+            echo "Android API: $(adb shell getprop ro.build.version.sdk)"
+            adb install app/build/outputs/apk/full/debug/app-full-x86-debug.apk
+            test_apk_dir=app/build/outputs/apk/androidTest/full/debug
+            mapfile -t test_apks < <(find "$test_apk_dir" -maxdepth 1 -name '*.apk' -type f)
+            test "${#test_apks[@]}" -eq 1
+            adb install -t "${test_apks[0]}"
+            runner=$(adb shell pm list instrumentation | tr -d '\r' | sed -n 's/^instrumentation:\([^ ]*\) (target=com.nuviodebug.com)$/\1/p')
+            test -n "$runner"
+            adb shell am instrument -w -r -e class 'com.nuvio.tv.SidebarGpuMaterialTest#legacySidebarStartsTranslucentAndSwitchControlsBackground' "$runner" | tee "$RUNNER_TEMP/sidebar-runtime-test.txt"
+            grep -F 'OK (1 test)' "$RUNNER_TEMP/sidebar-runtime-test.txt"
+            SH
+
+      - name: Upload runtime test result
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: sidebar-legacy-transparency-runtime-result
+          path: ${{ runner.temp }}/sidebar-runtime-test.txt
+          if-no-files-found: ignore
