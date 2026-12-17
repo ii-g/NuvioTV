@@ -956,7 +956,7 @@
   <string name="layout_hide_calendar">Απόκρυψη Ημερολογίου</string>
   <string name="layout_hide_calendar_sub">Αφαίρεση του Ημερολογίου από την πλευρική μπάρα.</string>
   <string name="layout_hide_floating_pill">Απόκρυψη αιωρούμενης ένδειξης</string>
-  <string name="layout_hide_floating_pill_sub">Απόκρυψη της αιωρούμενης ένδειξης πλοήγησης.</string>
+  <string name="layout_hide_floating_pill_sub">Απόκρυψη της αιωρούμενης ένδειξης πλοήγησης στην αρχική οθόνη.</string>
   <string name="layout_modern_sidebar">Μοντέρνα πλευρική μπάρα</string>
   <string name="layout_modern_sidebar_sub">Ενεργοποίηση πλευρικής πλοήγησης που αιωρείται.</string>
   <string name="layout_modern_sidebar_blur">Θόλωμα μοντέρνας πλευρικής μπάρας</string>

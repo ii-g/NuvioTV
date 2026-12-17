@@ -33,7 +33,7 @@ dependencies {
     api(platform(libs.androidx.compose.bom))
     api(libs.androidx.compose.ui)
     implementation(libs.androidx.compose.ui.graphics)
-    implementation("androidx.annotation:annotation:1.9.1")
+    implementation(libs.androidx.annotation)
 
     testImplementation("junit:junit:4.13.2")
     androidTestImplementation(libs.androidx.test.ext.junit)

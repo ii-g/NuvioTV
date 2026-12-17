@@ -44,8 +44,6 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
-import androidx.compose.ui.test.assertIsOff
-import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performTextReplacement
@@ -66,7 +64,6 @@ import com.nuvio.tv.sidebar.render.sidebarGpuBackdrop
 import com.nuvio.tv.sidebar.render.sidebarGpuSource
 import com.nuvio.tv.ui.membership.LocalMemberAccess
 import com.nuvio.tv.ui.screens.profile.CreateProfileOverlay
-import com.nuvio.tv.ui.screens.settings.LayoutSettingsEvent
 import com.nuvio.tv.ui.screens.settings.LayoutSettingsUiState
 import com.nuvio.tv.ui.screens.settings.LayoutSidebarSection
 import com.nuvio.tv.ui.theme.NuvioTheme
@@ -593,26 +590,22 @@ class SidebarGpuMaterialTest {
     }
 
     @Test @SdkSuppress(maxSdkVersion = 30)
-    fun blurSwitchControlsTranslucentFallbackOnOlderAndroid() {
+    fun savedBlurSettingKeepsTranslucentFallbackWithoutShowingSwitchOnOlderAndroid() {
         val initialSettings = LayoutSettingsUiState(modernSidebarEnabled = true)
-        val effectEnabled = mutableStateOf(initialSettings.modernSidebarBlurEnabled)
+        val savedBlurEnabled = mutableStateOf(initialSettings.modernSidebarBlurEnabled)
         compose.setContent {
             NuvioTheme {
-                val material = rememberSidebarGpuMaterial(effectEnabled.value, 90f)
+                val material = rememberSidebarGpuMaterial(savedBlurEnabled.value, 90f)
                 SideEffect { assertNull(material) }
                 Column {
-                    LayoutSidebarSection(initialSettings.copy(modernSidebarBlurEnabled = effectEnabled.value)) { event ->
-                        if (event is LayoutSettingsEvent.SetModernSidebarBlurEnabled) {
-                            effectEnabled.value = event.enabled
-                        }
-                    }
+                    LayoutSidebarSection(initialSettings.copy(modernSidebarBlurEnabled = savedBlurEnabled.value)) {}
                     Box(Modifier.size(100.dp).background(Color.White).testTag("fallbackSurface")) {
                         Box(
                             Modifier.fillMaxSize().sidebarGlassSurface(
                                 shape = RoundedCornerShape(12.dp),
                                 referenceScale = .5f,
                                 gpuMaterial = material,
-                                translucentFallback = effectEnabled.value,
+                                translucentFallback = savedBlurEnabled.value,
                                 shadowOpacity = 0f
                             )
                         )
@@ -632,15 +625,11 @@ class SidebarGpuMaterialTest {
         val toggle = compose.onNodeWithText(context.getString(R.string.layout_modern_sidebar_blur))
         val tint = Color(0xFF363638)
         val translucent = tint.copy(alpha = .95f).compositeOver(Color.White)
-        toggle.assertIsOn()
-        assertSurfaceColor(translucent)
-
-        toggle.performSemanticsAction(SemanticsActions.OnClick)
-        toggle.assertIsOff()
+        toggle.assertDoesNotExist()
         assertSurfaceColor(tint)
 
-        toggle.performSemanticsAction(SemanticsActions.OnClick)
-        toggle.assertIsOn()
+        compose.runOnIdle { savedBlurEnabled.value = true }
+        toggle.assertDoesNotExist()
         assertSurfaceColor(translucent)
     }
 
@@ -817,7 +806,11 @@ class SidebarGpuMaterialTest {
         compose.waitForIdle()
         compose.runOnIdle {
             assertTrue(material === original)
+            assertEquals(recorded, original.pyramidRecordCount)
             color.value = Color.White
+        }
+        compose.runOnIdle {
+            assertEquals(recorded, original.pyramidRecordCount)
             active.value = true
         }
         val white = sample()
@@ -826,7 +819,7 @@ class SidebarGpuMaterialTest {
         assertEquals(white.red, white.blue, 0.04f)
         compose.runOnIdle {
             assertTrue(material === original)
-            assertEquals(recorded, original.pyramidRecordCount)
+            assertEquals(recorded + 1, original.pyramidRecordCount)
         }
     }
 

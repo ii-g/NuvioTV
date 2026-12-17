@@ -70,6 +70,8 @@ class SidebarGpuMaterial internal constructor(
         .onGloballyPositioned { sourceCoordinates = it }
         .drawWithContent {
             if (!active.value) {
+                failed = false
+                preparedSize = null
                 if (sourceRecorded) {
                     // Release references to the live scene while retaining the render targets.
                     sourceLayer.record(size = IntSize(1, 1)) { }
@@ -233,6 +235,7 @@ fun Modifier.sidebarGpuBackdrop(engine: SidebarGpuMaterial?): Modifier {
 }
 
 private inline fun <T> traceRender(name: String, block: () -> T): T {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || !Trace.isEnabled()) return block()
     Trace.beginSection(name)
     return try {
         block()

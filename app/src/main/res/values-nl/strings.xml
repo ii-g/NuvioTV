@@ -1105,7 +1105,7 @@
     <string name="layout_hide_calendar">Kalender verbergen</string>
     <string name="layout_hide_calendar_sub">Verwijder Kalender uit de zijbalk.</string>
     <string name="layout_hide_floating_pill">Zwevende pil verbergen</string>
-    <string name="layout_hide_floating_pill_sub">Verberg de zwevende navigatie-indicator.</string>
+    <string name="layout_hide_floating_pill_sub">Verberg de zwevende navigatie-indicator op het startscherm.</string>
     <string name="layout_modern_sidebar">Moderne zijbalk</string>
     <string name="layout_modern_sidebar_sub">Schakel zwevende zijbalknavigatie in.</string>
     <string name="layout_modern_sidebar_blur">Vervaging moderne zijbalk</string>
