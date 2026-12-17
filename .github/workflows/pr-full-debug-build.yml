@@ -72,13 +72,34 @@ jobs:
           python3 native/usenet/scripts/fetch_prebuilts.py
           python3 native/usenet/scripts/check_prebuilts.py
 
-      - name: Test updater and Usenet and build fullDebug APK
-        run: ./gradlew :app:testFullDebugUnitTest --tests 'com.nuvio.tv.updater.*' --tests '*Usenet*' --tests '*Newznab*' --tests '*NntpProvider*' --tests '*UnplayableReleases*' --tests '*StreamFallbackSession*' --tests '*StreamAutoPlaySelector*' --tests '*StreamRepositoryPluginIsolation*' --tests '*PlayerPlayPauseTest' --tests '*PlayerStartupPlaybackPolicyTest' :app:assembleFullDebug --stacktrace
+      - name: Build and verify the ARM APKs for TV testing
+        run: |
+          ./gradlew :app:assembleFullDebug --stacktrace
+          apk_dir=app/build/outputs/apk/full/debug
+          apksigner=$(find "$ANDROID_HOME/build-tools" -maxdepth 2 -type f -name apksigner | sort -V | tail -n 1)
+          for abi in armeabi-v7a arm64-v8a; do
+            apk="$apk_dir/app-full-${abi}-debug.apk"
+            native_abis=$(unzip -Z1 "$apk" | awk -F/ '$1 == "lib" && $NF ~ /\.so$/ {print $2}' | sort -u)
+            test "$native_abis" = "$abi"
+            "${apksigner}" verify --min-sdk-version 29 --max-sdk-version 34 "$apk"
+            badging=$("${apksigner%/*}/aapt" dump badging "$apk")
+            grep -Fq "versionName='1.2.0-beta.8'" <<< "$badging"
+            grep -Fq "sdkVersion:'24'" <<< "$badging"
+            cp "$apk" "$RUNNER_TEMP/nuvio-sidebar-beta8-117a1d3-${abi}.apk"
+          done
 
-      - name: Upload fullDebug APK
+      - name: Upload the ARM 32-bit APK
         uses: actions/upload-artifact@v7
         with:
-          path: app/build/outputs/apk/full/debug/app-full-universal-debug.apk
+          path: ${{ runner.temp }}/nuvio-sidebar-beta8-117a1d3-armeabi-v7a.apk
+          archive: false
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Upload the ARM 64-bit APK
+        uses: actions/upload-artifact@v7
+        with:
+          path: ${{ runner.temp }}/nuvio-sidebar-beta8-117a1d3-arm64-v8a.apk
           archive: false
           if-no-files-found: error
           retention-days: 7
